@@ -38,6 +38,13 @@ KNOB = ROOT / ".skills" / "patching-hosts"
 READ_KNOB = ROOT / "skills" / "patching-hosts" / "scripts" / "read-knob.sh"
 
 TUE = "window Tue 05:00-10:00\n"
+#: The day the parse-agreement fixtures are read on: the day before their dated
+#: window, so the case doesn't rest on how the reader treats the window's own day.
+#: The reader reports a dated window as ``past-window`` from the day after the one
+#: it closes on, so a fixed date keeps the case about the parse, not the calendar
+#: (#160). The committed knob is read on the real date: a past window there is a
+#: real finding.
+FIXTURE_TODAY = "2026-11-30"
 #: Tuesday 2026-11-10, the first window under #113.
 OPEN = datetime(2026, 11, 10, 5, 0, tzinfo=UTC)
 CLOSE = datetime(2026, 11, 10, 10, 0, tzinfo=UTC)
@@ -163,15 +170,6 @@ def _ours(text: str) -> list[tuple]:
         )
         for w in parse_windows(text)
     ]
-
-
-#: The day the fixtures below are read on: the day before their dated window, so the
-#: case doesn't rest on how the reader treats the window's own day. The reader
-#: reports a dated window as ``past-window`` from the day after the one it closes
-#: on, so a fixed date
-#: keeps the dated case about the parse, not the calendar (#160). The committed knob is read on the
-#: real date: a past window there is a real finding.
-FIXTURE_TODAY = "2026-11-30"
 
 
 @pytest.mark.parametrize(
