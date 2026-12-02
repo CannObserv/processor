@@ -167,7 +167,8 @@ def _ours(text: str) -> list[tuple]:
 
 #: The day the fixtures below are read on: the day before their dated window, so the
 #: case doesn't rest on how the reader treats the window's own day. The reader
-#: reports a dated window as ``past-window`` from the day after it, so a fixed date
+#: reports a dated window as ``past-window`` from the day after the one it closes
+#: on, so a fixed date
 #: keeps the dated case about the parse, not the calendar (#160). The committed knob is read on the
 #: real date: a past window there is a real finding.
 FIXTURE_TODAY = "2026-11-30"
