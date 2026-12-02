@@ -133,9 +133,11 @@ class TestParseWindows:
             parse_windows("window 2026-11-03 15:37-17:37\n")
 
 
-def _read_knob(path: Path) -> list[tuple]:
+def _read_knob(path: Path, today: str | None = None) -> list[tuple]:
+    """The skill's reading of the knob at PATH, checked as of TODAY (default: today, UTC)."""
+    args = ["bash", str(READ_KNOB), "--config", str(path), "--host", "co-processor"]
     out = subprocess.run(
-        ["bash", str(READ_KNOB), "--config", str(path), "--host", "co-processor"],
+        args + (["--today", today] if today else []),
         capture_output=True,
         text=True,
         check=True,
@@ -163,6 +165,13 @@ def _ours(text: str) -> list[tuple]:
     ]
 
 
+#: The day the fixtures below are read on. The reader reports a dated window as
+#: ``past-window`` from the day after it, so a fixed date keeps the dated case
+#: about the parse, not the calendar (#160). The committed knob is read on the
+#: real date: a past window there is a real finding.
+FIXTURE_TODAY = "2026-12-01"
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -178,7 +187,7 @@ def test_the_parse_agrees_with_the_skills_reader(tmp_path, text):
     assert READ_KNOB.is_file(), f"{READ_KNOB} missing: run `bash .skills/doctor.sh`"
     knob = tmp_path / "knob"
     knob.write_text("class production\nposture automatic\n" + text)
-    assert _ours(knob.read_text()) == _read_knob(knob)
+    assert _ours(knob.read_text()) == _read_knob(knob, today=FIXTURE_TODAY)
 
 
 def test_the_committed_knob_agrees_with_the_skills_reader():
