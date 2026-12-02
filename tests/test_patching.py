@@ -144,7 +144,7 @@ def _read_knob(path: Path, today: str | None = None) -> list[tuple]:
     """The skill's reading of the knob at PATH, checked as of TODAY (default: today, UTC)."""
     args = ["bash", str(READ_KNOB), "--config", str(path), "--host", "co-processor"]
     out = subprocess.run(
-        args + (["--today", today] if today else []),
+        args + (["--today", today] if today is not None else []),
         capture_output=True,
         text=True,
         check=True,
