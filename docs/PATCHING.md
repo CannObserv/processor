@@ -1,6 +1,6 @@
 # Patching
 
-Keeping `co-processor`'s packages current: the posture and its two lanes, the weekly attended run, the patch-due check, and Node.js from NodeSource (agent tooling only). Deploying and operating: [DEPLOYMENT.md](DEPLOYMENT.md).
+Keeping `co-processor`'s packages current: the posture and its two lanes, the weekly attended run, the patch-due check, the daily report, and Node.js from NodeSource (agent tooling only). Deploying and operating: [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## At a glance
 
@@ -113,6 +113,26 @@ sudo systemd-run --quiet --pipe --wait --collect -p User=processor -p Group=proc
 Status's side (status#95): `enabled: false` stops only its `missing` sweep, never an alert, so a check-in's `alert` pages whatever the flag. An `ok` after an alert sends Status's own `cleared` notice, so the proof is two messages: *co-processor patching: test (…)*, then *cleared* at the next hourly `ok`.
 
 **Silence it** for a week you mean to skip: `sudo systemctl stop processor-patching.timer`, and the monitor goes `missing`, which is honest; `start` resumes it. Better: post a record saying why, which reads `ok`.
+
+### The daily report
+
+The operator plans a host only on an inventory reading under 36 h old (#168). The knob's `report` line names the VM, the service and the key file; the skill's [report.md](../skills/patching-hosts/references/report.md) is the procedure. Here:
+
+- **The units,** `patching-hosts-report.{service,timer}` in `/etc/systemd/system`, are `install-report.sh`'s, not `deploy/`'s: `deploy.sh` never installs or compares them. The service is a root `oneshot`; the timer is daily, plus up to 1 h.
+- **The key** is root's, `0600`, installed by the owner. Nothing here creates, reads or prints it: `sudo test -s /etc/patching-hosts/inventory-key` is the one check.
+- **Root runs the main checkout's skill daily.** `ExecStart=` pins the real path of the `report.sh` that ran the install, and `--config` the knob. So install from `/home/exedev/processor`, with absolute paths, never from a worktree. `exedev` has sudo already, so this adds no privilege. But an edit to `skills-vendor/` in that checkout becomes code that root runs.
+- **A skills bump reaches root only through the submodule.** `submodule.recurse` is unset, so the fast-forward merge leaves `skills-vendor/` on the old commit. After a bump: `git submodule update -- skills-vendor/gregoryfoster-skills`, then the install with `--check`. That writes nothing and exits 1 when a unit's template changed: re-run the install. Its 0 says nothing about `report.sh`'s bytes, only its path.
+- **Two copies of the knob.** The reporter reads the main checkout's, which moves at the merge; the patch-due check and drift read the release's, at the deploy.
+
+```bash
+S=/home/exedev/processor/skills-vendor/gregoryfoster-skills/skills/patching-hosts/scripts
+sudo bash $S/install-report.sh --host co-processor --config /home/exedev/processor/.skills/patching-hosts   # [--check]
+sudo systemctl start patching-hosts-report.service   # blocks; exit 0 is a 201 (or 200, the same bytes)
+journalctl -u patching-hosts-report.service -n 20 --no-pager
+sudo systemctl enable --now patching-hosts-report.timer
+```
+
+A failed start exits with report.md's code: 2 is no key or a malformed one, 3 a 4xx, 4 a 5xx or transport error after one retry. **To remove it:** `disable --now` the timer, remove both unit files, `daemon-reload`, and drop the knob line.
 
 ## Node.js (agent tooling only)
 
