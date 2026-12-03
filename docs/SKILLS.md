@@ -36,6 +36,7 @@ Two artifacts, and only the second makes it run: the `.claude/hooks/skills-submo
 | Remove both | `bash skills/managing-skills/scripts/install-refresh.sh --uninstall` |
 | Refresh by hand | on a branch in a worktree, landed as a PR (`merge_mode pr`): `git submodule update --init --remote --merge -- skills-vendor/` (`--init` is load-bearing: without it an unregistered submodule is skipped with exit 0) |
 | Hold one submodule | a `<submodule-path> <commit-ish>` line in `.skills/skills-pin`; never suspend the hook |
+| After a bump merges | in this checkout, `git submodule update -- skills-vendor/gregoryfoster-skills`: root's daily report runs this copy, and the fast-forward leaves it behind. Then the install's `--check` ([PATCHING.md § The daily report](PATCHING.md#the-daily-report)) |
 
 The first session in a fresh clone or worktree fails the hook with exit 127 (hooks run in parallel; nothing inits the submodule first). `bash .skills/doctor.sh` once fixes it.
 
