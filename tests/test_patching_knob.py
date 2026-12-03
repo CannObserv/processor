@@ -159,6 +159,19 @@ def test_the_window_is_the_owners() -> None:
     assert [(w["weekday"], w["start"], w["end"]) for w in window] == [("Tue", "05:00", "10:00")]
 
 
+def test_the_host_reports_daily_to_the_inventory_service() -> None:
+    """The operator plans a host only on a reading under 36 h old (#168; the skill's
+    report.md). ``<vm>`` is the exe.dev VM's name, never read from ``hostname``; the
+    key file is root's, installed by the owner, and nothing here reads it."""
+    report = _resolved()["report"]
+    assert report is not None, "the knob has no report line"
+    assert (report["vm"], report["url"], report["key_file"]) == (
+        "co-processor",
+        "http://provisioner:9000",
+        "/etc/patching-hosts/inventory-key",
+    )
+
+
 def test_no_quiet_range_is_declared() -> None:
     """processor-drift.timer's ticks drift (OnUnitActiveSec=1h), so no fixed range
     fits them; liveness runs inside the service."""

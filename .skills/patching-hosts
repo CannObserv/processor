@@ -78,3 +78,10 @@ exception purged:nginx 2027-02-23 exeuntu image leftover, never enabled or serve
 exception purged:docker 2027-02-23 exeuntu image leftover, no containers or volumes; purged with its group 2026-11-26 (#143)
 
 records CannObserv/processor
+
+# --- the daily report (#168, gregoryfoster/skills#486) ----------------------
+# The operator plans a host only on a reading under 36 h old. Units installed by
+# install-report.sh from the main checkout, which root then runs daily: a skills
+# bump changes what root runs, so --check after each (docs/PATCHING.md § The daily
+# report). The key file is root's, 0600, installed by the owner; never read here.
+report co-processor http://provisioner:9000 /etc/patching-hosts/inventory-key
