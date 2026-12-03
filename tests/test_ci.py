@@ -118,7 +118,7 @@ def test_checkout_brings_the_skill_submodules(ci: dict, name: str) -> None:
     assert checkout["with"]["submodules"] is True
 
 
-@pytest.mark.parametrize("workflow", ["ci.yml", "audit.yml"])
+@pytest.mark.parametrize("workflow", ["ci.yml", "audit.yml", "context-cadence.yml"])
 def test_actions_are_at_or_above_their_floor(workflow: str) -> None:
     """The form itself (`@<sha> # vX.Y.Z` on every `uses:`) is test_dependabot.py's."""
     text = (WORKFLOW.parent / workflow).read_text()
