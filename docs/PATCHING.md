@@ -6,7 +6,7 @@ Keeping `co-processor`'s packages current: the posture and its two lanes, the we
 
 | Thing | Value |
 |---|---|
-| Patching | `automatic` (knob `.skills/patching-hosts`, #113): `-security` daily by unattended-upgrades (13:00 UTC, no restart, no reboot); the rest in one approved run a week, `Tue 05:00–10:00` UTC (Monday night Pacific), as the broker's window closes; `processor-patching.timer` asks for it through Status. Never a bare `apt-get upgrade`. [§ below](#patching) (#77) |
+| Patching | `automatic` (knob `.skills/patching-hosts`, #113): `-security` daily by unattended-upgrades (13:00 UTC, no restart, no reboot); the rest in one approved run a week, `Tue 05:00–10:00` UTC (Monday night Pacific), as the broker's window closes; `processor-patching.timer` asks for it through Status. Never a bare `apt-get upgrade`. [§ below](#patching) (#77). |
 | Node.js | 24 LTS from NodeSource apt, agent tooling only (mayfly, SocratiCode): `deploy/nodesource.sh install\|check`, [§ below](#nodejs-agent-tooling-only) |
 
 ## Patching
@@ -121,7 +121,7 @@ The operator plans a host only on an inventory reading under 36 h old (#168). Th
 - **The units,** `patching-hosts-report.{service,timer}` in `/etc/systemd/system`, are `install-report.sh`'s, not `deploy/`'s: `deploy.sh` never installs or compares them. The service is a root `oneshot`; the timer is daily, plus up to 1 h.
 - **The key** is root's, `0600`, installed by the owner. Nothing here creates, reads or prints it: `sudo test -s /etc/patching-hosts/inventory-key` is the one check.
 - **Root runs the main checkout's skill daily.** `ExecStart=` pins the real path of the `report.sh` that ran the install, and `--config` the knob. So install from `/home/exedev/processor`, with absolute paths, never from a worktree. `exedev` has sudo already, so this adds no privilege. But an edit to `skills-vendor/` in that checkout becomes code that root runs.
-- **A skills bump reaches root only through the submodule.** `submodule.recurse` is unset, so the fast-forward merge leaves `skills-vendor/` on the old commit. After a bump: `git submodule update -- skills-vendor/gregoryfoster-skills`, then the install with `--check`. That writes nothing and exits 1 when a unit's template changed: re-run the install. Its 0 says nothing about `report.sh`'s bytes, only its path.
+- **A skills bump reaches root only through the submodule.** `submodule.recurse` is unset, so the fast-forward merge leaves `skills-vendor/` on the old commit. After a bump: `git submodule update -- skills-vendor/gregoryfoster-skills`, then the install with `--check`. That writes nothing and exits 1 when a unit would change (its template, the key path, or the paths it pins): re-run the install. Its 0 says nothing about `report.sh`'s bytes, only its path.
 - **Two copies of the knob.** The reporter reads the main checkout's, which moves at the merge; the patch-due check and drift read the release's, at the deploy.
 
 ```bash
