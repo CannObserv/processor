@@ -1,7 +1,7 @@
 ---
 title: Join the cohort operator's Tuesday patch cycles (#168)
 date: 2026-12-03
-status: draft, for review. Brief: #168's body and its pre-flight (comment 7391756987, epic #84); corrections on the issue (comment 7391973115)
+status: approved by the operator 2026-12-03. Brief: #168's body and its pre-flight (comment 7391756987, epic #84); corrections on the issue (comment 7391973115)
 ---
 
 # Join the operator's patch cycles
