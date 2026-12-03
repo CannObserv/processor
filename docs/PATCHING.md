@@ -132,7 +132,7 @@ journalctl -u patching-hosts-report.service -n 20 --no-pager
 sudo systemctl enable --now patching-hosts-report.timer
 ```
 
-A failed start exits with report.md's code: 2 is no key or a malformed one, 3 a 4xx, 4 a 5xx or transport error after one retry. **To remove it:** `disable --now` the timer, remove both unit files, `daemon-reload`, and drop the knob line.
+A failed start exits 1; report.md's code is the unit's `ExecMainStatus` (`systemctl show -p ExecMainStatus patching-hosts-report.service`): 2 is no key or a malformed one, 3 a 4xx, 4 a 5xx or transport error after one retry. **To remove it:** `disable --now` the timer, remove both unit files, `daemon-reload`, and drop the knob line.
 
 ## Node.js (agent tooling only)
 
