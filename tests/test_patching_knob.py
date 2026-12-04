@@ -92,7 +92,7 @@ def test_the_knob_reads_clean() -> None:
     )
     assert knob["report_only"] is False, knob["report_only_reasons"]
     assert knob["class"]["value"] == "production"
-    assert knob["posture"]["value"] == "automatic"
+    assert knob["posture"]["value"] == "scheduled"
     assert knob["cadence"]["value"] == "weekly"
     assert knob["cadence"]["line"] is not None, "cadence is stated, not defaulted"
 
@@ -153,10 +153,12 @@ def test_the_dormant_components_are_purged() -> None:
 
 
 def test_the_window_is_the_owners() -> None:
-    """Weekly, Monday night Pacific, opening as the broker's Mon 23:00-05:00 closes
-    (operator, 2026-10-26). Every step must fit inside it."""
+    """The cohort operator's Tuesday cycle (#168): it launches at 03:00 Pacific and
+    plans a host only on a window that opens after the launch and closes the same
+    day. Clear of the broker's Mon 23:00-05:00, so the two hosts never patch at once.
+    Every step must fit inside it."""
     window = _resolved()["window"]
-    assert [(w["weekday"], w["start"], w["end"]) for w in window] == [("Tue", "05:00", "10:00")]
+    assert [(w["weekday"], w["start"], w["end"]) for w in window] == [("Tue", "14:00", "23:59")]
 
 
 def test_the_host_reports_daily_to_the_inventory_service() -> None:
