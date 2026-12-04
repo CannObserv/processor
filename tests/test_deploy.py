@@ -1212,7 +1212,7 @@ class TestAnInterruptedDeploy:
             " sudo systemctl enable --now processor-drift.timer\n"
         )
         assert line in result.stderr
-        assert "processor-patching.timer" not in w.log("logger")
+        assert line in w.log("logger")
 
     def test_after_the_verify_it_says_verified_and_exits_0(self, w: Env) -> None:
         # cmp runs from the script's own shell; the one for a host config comes after
