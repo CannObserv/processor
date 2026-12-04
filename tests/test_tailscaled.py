@@ -324,3 +324,16 @@ def test_live_tailscale_never_updates_itself() -> None:
     assert json.loads(prefs)["AutoUpdate"]["Apply"] is False, (
         "AutoUpdate.Apply is true: `sudo tailscale set --auto-update=false` (#77)"
     )
+
+
+def test_live_node_runs_tailscale_ssh() -> None:
+    """The cohort operator reaches the node only over Tailscale SSH, as ``exedev``
+    (#168): sshd is masked. A later ``tailscale up`` without ``--ssh`` turns it off
+    silently, and the operator's next run stops at its first ``hostname``."""
+    _require_this_node()
+    prefs = subprocess.run(
+        ["tailscale", "debug", "prefs"], capture_output=True, text=True, check=True
+    ).stdout
+    assert json.loads(prefs)["RunSSH"] is True, (
+        "Tailscale SSH is off: `sudo tailscale set --ssh` (#168, docs/NETWORK.md)"
+    )

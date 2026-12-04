@@ -7,6 +7,7 @@ The tailnet path to the broker: Tailscale's DNS, tailscaled's boot and OOM rank,
 | Thing | Value |
 |---|---|
 | Broker | `broker:6379`, by MagicDNS name, never by address. Tailscale runs `--accept-dns=true`, with an OOM drop-in for tailscaled: [§ below](#tailscale-dns) |
+| Tailscale SSH | On since #168 (2026-12-03), for the cohort operator's weekly run, as `exedev`. sshd is masked: [§ below](#tailscale-ssh) |
 
 ## Tailscale DNS
 
@@ -104,6 +105,14 @@ grep nameserver /etc/resolv.conf        # 169.254.169.254
 The backup is gone afterwards (measured 2026-10-01), so there is nothing left to copy. Restore it by hand only while tailscaled is down and its own file is still in place: `sudo cp /etc/resolv.pre-tailscale-backup.conf /etc/resolv.conf`. Once tailscaled is back up, run the `set` above, or it takes the file over again.
 
 After this, `broker` stops resolving. Until DNS is back on, put the broker's address from `tailscale status` into `CO_PROCESSOR_BUS_URL` and restart the service.
+
+## Tailscale SSH
+
+Since #168 (`sudo tailscale set --ssh`, 2026-12-03T23:59Z), the cohort operator's executor reaches this node over Tailscale SSH, as `exedev`, for the weekly patch run ([PATCHING.md § Patching](PATCHING.md#patching)). sshd is masked, so the tailnet policy alone decides who gets in. The owner reaches the VM through exe.dev, not the tailnet.
+
+- **Any later `tailscale up` must carry `--ssh`**, as it carries `--accept-dns=true`. `tailscale up` resets every flag it isn't given, and without `--ssh` the operator's next run stops at its first `hostname`. `tailscale set` changes only the flags it names. `tests/test_tailscaled.py` reads `RunSSH` on the node.
+- **Between runs, `SSHPolicy` reads `rules: []`,** and tailscaled's health says no one is allowed in. The operator's VM exists only during a run, and the control plane drops a rule whose source matches no node (measured by Provisioner on a throwaway, 2026-12-04). A read between runs proves nothing; the run's connect does.
+- **A step survives tailscaled's restart.** A non-tty Tailscale SSH command runs through `su -l`, so `pam_systemd` puts it in its own `session-N.scope`, outside tailscaled's cgroup. The session inherits tailscaled's `-950` OOM rank; `apply.sh` runs apt under `choom -n 0`, so only the probe and the health polls keep it.
 
 ## Tailnet flaps
 
