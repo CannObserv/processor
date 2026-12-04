@@ -1199,6 +1199,21 @@ class TestAnInterruptedDeploy:
         assert line in result.stderr
         assert line in w.log("logger")
 
+    def test_while_enabling_a_new_timer_it_never_names_a_dormant_one(self, w: Env) -> None:
+        """CR 1 (#168): the enable left to do never turns the patch-due check on."""
+        for name in ("processor-patching.service", "processor-patching.timer"):
+            (w.checkout / "deploy" / name).write_text((REPO / "deploy" / name).read_text())
+        build = w.commit("the patch-due check")
+        result = w.deploy(STUB_SIGNAL="TERM", STUB_SIGNAL_AT_ENABLE="1")
+        assert result.returncode == 0, result.stderr
+        line = (
+            f"interrupted after the verify, enabling new timers; live is on {build}, verified."
+            " A timer it installed may not be enabled, and no deploy will enable it:"
+            " sudo systemctl enable --now processor-drift.timer\n"
+        )
+        assert line in result.stderr
+        assert "processor-patching.timer" not in w.log("logger")
+
     def test_after_the_verify_it_says_verified_and_exits_0(self, w: Env) -> None:
         # cmp runs from the script's own shell; the one for a host config comes after
         # the verdict, so a signal there finds the deploy verified.
