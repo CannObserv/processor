@@ -1,6 +1,6 @@
 # Processor's patch-due check (#113): has this week's attended patch run been recorded?
 # Started hourly, on the hour, by processor-patching.timer; scripts/deploy.sh installs
-# both from the release and enables the timer the first time it installs it.
+# both from the release, and never enables the timer (DORMANT_TIMERS, off since #168).
 #
 # Reads the window from the release's own knob (.skills/patching-hosts) and the run
 # records from this repo's issue comments on GitHub, and checks in to Status's

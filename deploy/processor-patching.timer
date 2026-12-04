@@ -1,7 +1,8 @@
 # Hourly, on the hour: Status's co-processor-patching monitor expects a check-in every
 # 3600 s, with a grace of 5400 s (#113). On the hour so a window that opens on one
 # (Tue 05:00) alerts within a minute. Not Persistent=: a boot's first run is
-# OnBootSec's. Enabled by scripts/deploy.sh the first time it installs this file.
+# OnBootSec's. Off since #168: in scripts/deploy.sh's DORMANT_TIMERS, installed and never
+# enabled (docs/PATCHING.md § The patch-due check). Enable by hand.
 [Unit]
 Description=Processor: check hourly whether this week's patch run is recorded
 
