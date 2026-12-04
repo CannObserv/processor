@@ -86,3 +86,10 @@ Two PRs and two deploys, as the pre-flight suggests. Each PR is built and review
 
 - `co-processor-patching` is paused at Status, not removed. The way back is in PATCHING.md after B.
 - #113's record comments stop for operator runs. A session run still posts one.
+
+## Revisions
+
+- **2026-12-04, from the channel with Provisioner's agent.** The operator records each run as an issue, `Patch run record: co-processor, <date>`, not a comment; so the patch-due check's way back needs `patching.py` to read it. The operator reads the knob from `main` at 03:00 Pacific (11:00Z on 12-08): B must be merged by then. Its SSH user is `exedev`. Between runs `SSHPolicy` reads `rules: []`, which is expected: the first run's connect is the check.
+- **2026-12-04, owner's decision: tailscale upgraded ahead of B.** An attended run in the one-origin lane, outside the window (1.104.7 → 1.106.4, record on #168), so the first operator run has no `tailscale` step. Provisioner's throwaway VM then showed the step would have survived anyway.
+- **B5 grew:** PATCHING.md's NodeSource lines (no daily list refresh now), `.skills/doc-sections`, SocratiCode's manifest description, and the patch-due units' comments.
+- **B7.1 is already cleared:** Status paused `co-processor-patching` at 2026-12-04 05:53Z (status#162).
