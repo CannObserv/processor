@@ -18,7 +18,7 @@
     {
       "name": "patching-doc",
       "path": "./docs/PATCHING.md",
-      "description": "Keeping co-processor patched: the automatic posture and its two lanes, the weekly attended run, the patch-due check (processor patching), and Node.js from NodeSource."
+      "description": "Keeping co-processor patched: the scheduled posture, the cohort operator's weekly run and the attended fallback, the patch-due check (processor patching, off), the daily report, and Node.js from NodeSource."
     },
     {
       "name": "provisioning-doc",

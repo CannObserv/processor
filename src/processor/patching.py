@@ -1,11 +1,12 @@
 """Has this week's attended patch run been recorded? The patch-due check (#113).
 
-Under ``posture automatic`` unattended-upgrades takes ``-security`` daily; the rest
-(``-updates``, the followed origins, the held steps, any reboot or restart due) is an
-attended run the owner approves in the knob's weekly window. Nothing else asks for it:
-the first window, 2026-11-03, passed unnoticed. ``processor patching``, hourly from
-``processor-patching.timer``, checks in to Status's ``co-processor-patching``
-(:mod:`processor.checkin`), which pages:
+Dormant since #168: the cohort operator runs the week's patching and records each run
+as an issue, which this check doesn't read, so ``processor-patching.timer`` is disabled
+and in ``deploy.sh``'s ``DORMANT_TIMERS`` (docs/PATCHING.md § The patch-due check).
+Written for an attended run the owner approves in the knob's weekly window, which
+nothing else asked for: the first window, 2026-11-03, passed unnoticed.
+``processor patching``, hourly from ``processor-patching.timer``, checks in to
+Status's ``co-processor-patching`` (:mod:`processor.checkin`), which pages:
 
 - **ok** while a run record has been posted since the window last opened;
 - **due** (alert) while the window is open and none has: the request for the run;

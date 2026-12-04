@@ -1,31 +1,32 @@
 # Patching
 
-Keeping `co-processor`'s packages current: the posture and its two lanes, the weekly attended run, the patch-due check, the daily report, and Node.js from NodeSource (agent tooling only). Deploying and operating: [DEPLOYMENT.md](DEPLOYMENT.md).
+Keeping `co-processor`'s packages current: the posture, the cohort operator's weekly run and the attended fallback, the patch-due check (off), the daily report, and Node.js from NodeSource (agent tooling only). Deploying and operating: [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## At a glance
 
 | Thing | Value |
 |---|---|
-| Patching | `automatic` (knob `.skills/patching-hosts`, #113): `-security` daily by unattended-upgrades (13:00 UTC, no restart, no reboot); the rest in one approved run a week, `Tue 05:00–10:00` UTC (Monday night Pacific), as the broker's window closes; `processor-patching.timer` asks for it through Status. Never a bare `apt-get upgrade`. [§ below](#patching) (#77). A daily report to the inventory service ([§ The daily report](#the-daily-report), #168) |
+| Patching | `scheduled` (knob `.skills/patching-hosts`, #168): one run a week takes everything, `Tue 14:00–23:59` UTC, by the cohort operator over Tailscale SSH on a plan the owner approves; an attended run here is the fallback. The apt timers are masked. Never a bare `apt-get upgrade`. [§ below](#patching) (#77, #113). A daily report to the inventory service ([§ The daily report](#the-daily-report)) |
 | Node.js | 24 LTS from NodeSource apt, agent tooling only (mayfly, SocratiCode): `deploy/nodesource.sh install\|check`, [§ below](#nodejs-agent-tooling-only) |
 
 ## Patching
 
-Posture **`automatic`** since #113 (operator, 2026-11-03; `scheduled` from #77), under gregoryfoster/skills `patching-hosts` ([skills/patching-hosts](../skills/patching-hosts/SKILL.md)), read from the knob [.skills/patching-hosts](../.skills/patching-hosts). Two lanes (the skill's policy.md):
+Posture **`scheduled`** since #168 (operator, 2026-12-03; `automatic` from #113, 2026-11-05; `scheduled` from #77), under gregoryfoster/skills `patching-hosts` ([skills/patching-hosts](../skills/patching-hosts/SKILL.md)), read from the knob [.skills/patching-hosts](../.skills/patching-hosts). One lane, weekly (`cadence weekly`):
 
-- **Security, daily and unattended.** `apt-daily-upgrade.timer` runs `unattended-upgrade` on `-security` (and the release pocket and ESM security, its stock origins) at **13:00 + up to 60 min UTC**, with needrestart listing restarts and performing none, and `Automatic-Reboot "false"`. Nothing restarts `processor` and nothing reboots: a maintainer script's own restart still happens (the scratch `valkey-server`'s). A `-security` libssl or libc leaves the service on the old library until the next deploy, attended run or reboot: the attended run's step 6 picks it up.
-- **Maintenance, weekly and attended** (`cadence weekly`). The owner approves a run **every week**, in **`Tue 05:00–10:00` UTC**: Monday night Pacific, 21:00–02:00 PST or 22:00–03:00 PDT (operator, 2026-10-26). It takes the security lane's set plus `-updates` plus the followed origins, `--lane maintenance`, and any reboot or restart due. The window opens as the broker's closes (`Mon 23:00–05:00`, CannObserv/broker#67). Both VMs hold the bus link, so the hosts never patch at once and a flap stays attributable to one host. Each run is approved in this repo's session, like the first.
+- **The cohort operator runs it,** in **`Tue 14:00–23:59` UTC**. It launches at 03:00 Pacific, reads the knob from `main`'s HEAD, plans the host only on a reading under 36 h old ([§ The daily report](#the-daily-report)), and runs the skill's steps over Tailscale SSH as `exedev` ([NETWORK.md § Tailscale SSH](NETWORK.md#tailscale-ssh)), each held to a plan the owner approves on exe.dev. It takes `-security`, `-updates` and the followed origins (`--lane maintenance`), the held steps, and any reboot or restart due. A `-security` fix waits up to 7 days (owner, 2026-12-03). The window is clear of the broker's (`Mon 23:00–05:00`, CannObserv/broker#67): both VMs hold the bus link, so the hosts never patch at once.
+- **The fallback is an attended run** in this repo's session, the steps below, inside the window: when the operator doesn't plan the host, or its record says it stopped. A failed first contact is known by about 14:05Z.
 
-**The timers are moved, not only unmasked.** `apply.sh` refuses any step whose span meets `apt-daily-upgrade.timer`'s range, its calendar time plus its random delay, and refuses while either apt service runs. The stock `06:00` + 60 min sits inside the window, so the drop-ins below move it to 13:00, and `apt-daily.timer` (stock: any hour) to 12:00 + 30 min, before it. `tests/test_apt_automatic.py` holds both outside every knob window: a window change that meets them fails CI. **Never a bare `apt-get upgrade`:** it takes every origin. The skill's [run.md](../skills/patching-hosts/references/run.md) is the procedure; this section is what is particular to this host.
+**Nothing patches between runs.** The apt timers are masked and `APT::Periodic::Enable` reads the image's `0` (`docker-disable-periodic-update`); `tests/test_apt_scheduled.py` holds both on the node. **Never a bare `apt-get upgrade`:** it takes every origin. The skill's [run.md](../skills/patching-hosts/references/run.md) is the procedure; this section is what is particular to this host. **Back to `automatic`:** #113's three files and their install are in `ca03c79`, removed by #168. Restore them, keep both timers' ranges clear of every window (`apply.sh` refuses a step that meets `apt-daily-upgrade.timer`'s), unmask and enable the timers, and set the knob.
 
 | Knob line | Why |
 |---|---|
-| `posture automatic`, `cadence weekly` | The security lane is the apt timers'; the maintenance lane is the weekly attended run in the `window` |
+| `posture scheduled`, `cadence weekly` | One weekly run takes everything; nothing runs between |
 | `service processor.service` | The reboot chain stops it. `--post-boot` checks its first start and `NRestarts` |
 | `inflight pgrep … processor\._child` | An extraction in progress. The chain checks it again before it stops anything |
 | `health` ×2 | The unit is active, and nothing at `-p warning` in 6 min ([§ Operate → Logs](DEPLOYMENT.md#operate); valid since #76) |
 | `origin deb.nodesource.com follow` | Node, agent tooling ([§ Patching Node](#patching-node)) |
-| `origin pkgs.tailscale.com follow`, `hold tailscale tailscale` | Its postinst restarts tailscaled, the only path to the broker, so it is a held step approved on its own |
+| `origin pkgs.tailscale.com follow`, `hold tailscale tailscale` | Its postinst restarts tailscaled, the only path to the broker and the operator's, so it is a held step approved on its own. The operator's step survives the restart ([NETWORK.md § Tailscale SSH](NETWORK.md#tailscale-ssh)) |
+| `report co-processor …` | The daily reading the operator plans on ([§ The daily report](#the-daily-report)) |
 | `owner /srv/processor/live self` | The release has no git origin; its `uv.lock` is this repo's ([§ The lock audit](DEPENDENCIES.md#the-lock-audit)) |
 | no `datastore` | The scratch `valkey-server` (Valkey 7.2 since #54) holds test data only. It stays the skill's default `redis` held step, which takes `valkey-server` and `valkey-tools`, because its postinst restarts it |
 | no `quiet` | `processor-drift.timer` ticks drift (`OnUnitActiveSec=1h`), and liveness runs inside the service |
@@ -36,9 +37,6 @@ Posture **`automatic`** since #113 (operator, 2026-11-03; `scheduled` from #77),
 |---|---|---|
 | [deploy/needrestart.conf.d/processor.conf](../deploy/needrestart.conf.d/processor.conf) | `/etc/needrestart/conf.d/` | `$nrconf{restart} = 'l'`: apt's hook lists restarts and performs none. With it unset, Ubuntu mode restarts `processor` by itself after a libssl update (its `python3.12` maps the library). `tailscaled` is static Go and maps none; only its own postinst restarts it, in the held `tailscale` step. `NEEDRESTART_MODE=l` is now a backup, not the guard |
 | [deploy/apt/tailscale.pref](../deploy/apt/tailscale.pref) | `/etc/apt/preferences.d/` | Scopes the followed origin to `tailscale` and its keyring (policy.md) |
-| [deploy/apt/apt.conf.d/processor-periodic](../deploy/apt/apt.conf.d/processor-periodic) | `/etc/apt/apt.conf.d/` | `APT::Periodic::Enable "1"` and `Automatic-Reboot "false"` (#113). The name sorts after the image's `docker-disable-periodic-update`, which sets 0: apt reads the directory in name order, so a `99…` name would lose |
-| [deploy/apt-daily-upgrade.timer.d/processor-window.conf](../deploy/apt-daily-upgrade.timer.d/processor-window.conf) | `/etc/systemd/system/apt-daily-upgrade.timer.d/` | 13:00 + 60 min UTC, clear of the window (above) |
-| [deploy/apt-daily.timer.d/processor-window.conf](../deploy/apt-daily.timer.d/processor-window.conf) | `/etc/systemd/system/apt-daily.timer.d/` | 12:00 + 30 min UTC: the lists, before the upgrade |
 
 Install once, **before any apt run**, from the deploy checkout's root, after `git pull --ff-only` (until then it lags `origin/main` and has neither file):
 
@@ -47,29 +45,22 @@ sudo install -m 644 deploy/needrestart.conf.d/processor.conf /etc/needrestart/co
 sudo needrestart -m u -b -r l    # "Disabling Ubuntu mode, explicit restart mode configured"; never without -r l
 sudo install -m 644 deploy/apt/tailscale.pref /etc/apt/preferences.d/tailscale.pref
 sudo tailscale set --auto-update=false   # the tailnet's switch is off (broker#67); this is the node's own
-# posture automatic (#113): the files first, then the timers
-sudo install -m 644 deploy/apt/apt.conf.d/processor-periodic /etc/apt/apt.conf.d/processor-periodic
-sudo install -D -m 644 deploy/apt-daily.timer.d/processor-window.conf /etc/systemd/system/apt-daily.timer.d/processor-window.conf
-sudo install -D -m 644 deploy/apt-daily-upgrade.timer.d/processor-window.conf /etc/systemd/system/apt-daily-upgrade.timer.d/processor-window.conf
-sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl daemon-reload
-sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer   # unattended-upgrades.service (the shutdown hook) stays masked
-uv run pytest tests/test_needrestart.py tests/test_tailscaled.py tests/test_apt_automatic.py   # on the node, the installed and live tests run and pass
+sudo systemctl disable --now apt-daily.timer apt-daily-upgrade.timer && sudo systemctl mask apt-daily.timer apt-daily-upgrade.timer   # posture scheduled
+uv run pytest tests/test_needrestart.py tests/test_tailscaled.py tests/test_apt_scheduled.py   # on the node, the installed and live tests run and pass
 ```
-
-The first unattended run reads in `journalctl -u apt-daily-upgrade` and `/var/log/unattended-upgrades/unattended-upgrades.log` (root). No apt timer had a stamp under `/var/lib/systemd/timers/` when they were enabled (measured 2026-11-05), so `Persistent=true` had no missed run to catch up: enabling fired nothing, and the first run was the next 13:00. Both have stamps since their first runs (2026-11-10), so a timer disabled and enabled again now catches up a run it missed. **To go back to `scheduled`:** `sudo systemctl disable --now` and `mask` both timers, remove `processor-periodic`, and set the knob's `posture`.
 
 **The probe escalates by itself.** `probe.sh` runs its root readings through `sudo -n` whenever that works, without asking. So every run, including `--dry-run-into` and `--post-boot`, is a sudo step and needs the owner's approval. For a non-root read, put a `sudo` that exits 1 first on `PATH`; the root readings then land in its `not_read`.
 
 **This host's run** (each sudo step approved in this repo's session; `<run>` = `/var/backups/patching-hosts-<UTC>`). Run the scripts under `skills/patching-hosts/scripts/` from the deploy checkout's root, pulled: each defaults its knob to `.skills/patching-hosts` at `git rev-parse --show-toplevel`, or else the working directory, and with no knob found it falls back to `automatic`, report-only.
 
-1. `sudo apt-get update`. The maintenance dry run reads the host's lists, which `apt-daily.timer` last refreshed between 12:00 and 12:30 UTC the day before (gregoryfoster/skills#467).
-2. `probe.sh --lane maintenance --dry-run-into <dir>`, in the background: 0 findings expected, beside a `lists:stale` risk that reads the security archive's own publish date, not when the lists were refreshed (2026-10-26). Read the `valkey-server` candidate; it must be a `7.2` build, the broker's line (#54). Expect the probe to read the scratch server as engine `valkey`, in use, not `dormant` (the skill's `references/datastores.md`; first checked on this host at the 2026-12-01 run).
+1. No `apt-get update` by hand: with the timers masked nothing refreshes the lists, so the dry run fetches its own into `<dir>`.
+2. `probe.sh --lane maintenance --refresh-into <dir> --dry-run-into <dir>`, in the background: 0 findings expected. Expect `cadence:off-window` until a run lands in `Tue 14:00–23:59`: earlier runs were in `Tue 05:00–10:00`. Read the `valkey-server` candidate; it must be a `7.2` build, the broker's line (#54). Expect the probe to read the scratch server as engine `valkey`, in use, not `dormant` (the skill's `references/datastores.md`; first checked on this host at the 2026-12-01 run).
 3. The needrestart proof, as above.
 4. `apply.sh --approve --step bulk --lane maintenance --dry-run <dir>`, in the background, within 24 h of the dry run. It restarts nothing. With no data store there is no recovery point: `recovery-point.sh` refuses ("nothing to dump"), and the bulk records the before-versions, the rollback path, in the `<run>` it creates and prints.
 5. Held steps, each approved, each `apply.sh --approve --step <name> --run <run>`:
    - `redis`: the scratch server restarts;
    - `tailscale`, if pending: a 2.3 s tailnet blip, sockets survive ([§ Tailnet flaps](NETWORK.md#tailnet-flaps), "A tailscaled restart here").
-6. The reboot and restart decision, from the host, never from this run's set: under `automatic` a `-security` library may have landed any day since the last run. `sudo needrestart -b -r l` and `sudo grep -c '(deleted)' /proc/1/maps`. The kernel never decides one on exe.dev. Expect a reboot when `systemd` or `libsystemd0` is in the set: after those families, needrestart listed dbus and logind on co-broker and co-status, and PID 1 mapped deleted files.
+6. The reboot and restart decision, from the host, never from this run's set: a package may have landed since the last run (a deploy's, an out-of-cycle origin run's, or #113's daily `-security`). `sudo needrestart -b -r l` and `sudo grep -c '(deleted)' /proc/1/maps`. The kernel never decides one on exe.dev. Expect a reboot when `systemd` or `libsystemd0` is in the set: after those families, needrestart listed dbus and logind on co-broker and co-status, and PID 1 mapped deleted files.
 7. The reboot: `reboot-chain.sh --run <run>` prints the chain; `--approve` launches it. It stops `processor` (up to `TimeoutStopSec=240`), then reboots in-guest. **Never `exe.dev restart`**: that is a hard reset (#83).
 8. After it: `probe.sh --post-boot --run <run>`, NETWORK.md § Tailscale DNS → *Check after a reboot*, `NRestarts=0`, and drift and liveness `ok` in Status. The disk sensor's first tick after boot logs `checked in ok (ok): HTTP 202` within 10 min ([§ Disk GC](MONITORING.md#disk-gc)). Read `journalctl -u processor -p warning --since <window start>` raw (systemd's own lines, such as a failed stop) and through `-o cat | jq -cR 'fromjson? | …'`. A crash is `PRIORITY=6`, so check `NRestarts` too.
 9. The after-probe, last, after the reboot or the no-reboot restart below: `probe.sh --refresh-into <dir>`. It is what's left pending, by class, for the record, and the only step that audits the live `uv.lock` (`pending.language`). The dry run and `--post-boot` never ask OSV ([§ The lock audit](DEPENDENCIES.md#the-lock-audit)).
@@ -78,20 +69,22 @@ The first unattended run reads in `journalctl -u apt-daily-upgrade` and `/var/lo
 
 **Liveness's grace** is 900 s. The heartbeat ticks as soon as the service starts, so the silence is at most the time since the last tick (300 s), plus the stop (240 s), plus the boot. That stays inside the grace, so Status needs a warning only if a step stalls.
 
-**Deploys don't wait for a window** (operator, 2026-10-26, #77). The skill's policy.md says a deploy that restarts a declared `service` takes one (gregoryfoster/skills#366). Here `scripts/deploy.sh` runs after each merge, as before: it restarts `processor` alone, verifies the new build and switches back on failure ([§ Deploy a change](DEPLOYMENT.md#deploy-a-change-scriptsdeploysh)). A merge that lands during a window is deployed after the post-boot checks, so a flap stays attributable.
+**Deploys don't wait for a window** (operator, 2026-10-26, #77). The skill's policy.md says a deploy that restarts a declared `service` takes one (gregoryfoster/skills#366). Here `scripts/deploy.sh` runs after each merge, as before: it restarts `processor` alone, verifies the new build and switches back on failure ([§ Deploy a change](DEPLOYMENT.md#deploy-a-change-scriptsdeploysh)). A merge that lands during a run is deployed after its post-boot checks, so a flap stays attributable.
 
-**The record** goes on the issue (`records CannObserv/processor`), per run.md §7, and ends with the next window's date. **Its first line is `## Patch run record: co-processor`**, then anything (a date, the lane), posted by an `OWNER` or a `MEMBER` whose membership is public (§ The patch-due check): that line is what [§ The patch-due check](#the-patch-due-check) reads as this week's run, a nothing-pending run's included. A run that can't take its window still posts one, saying why, or the monitor stays `missed` until the next. What each run leaves pending, by class, comes from step 9 and includes:
+**The record** goes to this repo (`records CannObserv/processor`), per run.md §7. The operator opens one issue per run, `Patch run record: co-processor, <date>`, with the owner's token. An attended run posts its own, first line `## Patch run record: co-processor`, and says why the operator's didn't run. What each run leaves pending, by class, comes from step 9 and includes:
 - **Ubuntu Pro / ESM:** Pro isn't attached, and 25 esm-apps updates were visible on 2026-10-26.
 - **Language:** `/srv/processor/live/uv.lock`, its OSV advisory count, owner `self`. Run.md §7 asks for the owning repo's update mechanism; here that is `audit.yml`, report-only ([§ The lock audit](DEPENDENCIES.md#the-lock-audit)). Dependabot's version updates cover Actions only, never `uv.lock`, and its security updates, resolving through the co-pypi index since #121, are landed by hand ([§ CI pins and Dependabot](DEPENDENCIES.md#ci-pins-and-dependabot)). A count above 0 goes to that section's "Where a finding goes" and is linked from the record. A tree listed as not audited, or the class in `not_read`, is recorded as no read, never as 0.
 
 ### The patch-due check
 
-`processor patching`, hourly on the hour from `processor-patching.timer` (#113), asks for the attended run, since nothing else does (the 2026-11-03 window passed unnoticed). It checks in to Status's `co-processor-patching` (tenant `co-processor`, the drift check's key and `LoadCredential=`):
+**Off since #168.** The operator records each run as an issue, which this check doesn't read, so it would read `due`, then `missed`, every week: alerts, which page whatever Status's flag says. So `processor-patching.timer` is disabled, and in `deploy.sh`'s `DORMANT_TIMERS`, which a deploy installs and never enables, even on a rebuilt host; Status's `co-processor-patching` is paused (`enabled: false`, status#162). The code and both units stay. **The way back:** `patching.py` reads the operator's record issue, Status re-enables the monitor, then `sudo systemctl enable --now processor-patching.timer`.
+
+`processor patching`, hourly on the hour from `processor-patching.timer` (#113), asked for the attended run, since nothing else did (the 2026-11-03 window passed unnoticed). It checks in to Status's `co-processor-patching` (tenant `co-processor`, the drift check's key and `LoadCredential=`):
 
 | Kind | Status | When |
 |---|---|---|
 | `ok` | ok | a record has been posted since the window last opened |
-| `due` | alert | the window is open and no record yet: **the request for the run**, within a minute of 05:00Z |
+| `due` | alert | the window is open and no record yet: **the request for the run**, within a minute of the opening |
 | `missed` | alert | the window closed with no record, until it next opens. A new fault, so it reports at once |
 | `knob` | alert | the window can't be read from the release's knob |
 | `test` | alert | `processor patching --test-alert`, by hand |
@@ -111,8 +104,6 @@ sudo systemd-run --quiet --pipe --wait --collect -p User=processor -p Group=proc
 ```
 
 Status's side (status#95): `enabled: false` stops only its `missing` sweep, never an alert, so a check-in's `alert` pages whatever the flag. An `ok` after an alert sends Status's own `cleared` notice, so the proof is two messages: *co-processor patching: test (…)*, then *cleared* at the next hourly `ok`.
-
-**Silence it** for a week you mean to skip: `sudo systemctl stop processor-patching.timer`, and the monitor goes `missing`, which is honest; `start` resumes it. Better: post a record saying why, which reads `ok`.
 
 ### The daily report
 
@@ -155,7 +146,7 @@ bash deploy/nodesource.sh check          # exit 0 in sync (a pending update is a
 
 ### Patching Node
 
-unattended-upgrades takes Ubuntu's security origins alone ([§ Patching](#patching)), so nothing updates Node on its own. NodeSource ships security fixes in its own repo, never `noble-security`, so its policy is **follow**: `nodejs` rides the weekly maintenance lane. Never a bare `apt-get upgrade`.
+Nothing updates Node between runs ([§ Patching](#patching)). NodeSource ships security fixes in its own repo, never `noble-security`, so its policy is **follow**: `nodejs` rides the weekly maintenance lane. Never a bare `apt-get upgrade`.
 
 **Select it by host, not by origin.** NodeSource's Release file says `Origin: . nodistro`, aptly's default, which every aptly-published `nodistro` repo shares. So the knob names the site, `origin deb.nodesource.com follow` (a value holding a dot is read as a site: the skill's knob.md), and the lane's `APT_CONFIG` takes:
 
@@ -168,7 +159,7 @@ Unattended-Upgrade::Origins-Pattern {
 
 Proven 2026-09-30, with `nodejs` stepped back to 24.20.0: `unattended-upgrade --dry-run` selected it under `site=deb.nodesource.com` and not under the stock security-lane config. `origin=. nodistro` also selects it, but can't tell NodeSource from any other aptly repo. The skill's policy.md cites `nodesource.pref` as its example of scoping a followed origin (gregoryfoster/skills#344).
 
-**An out-of-cycle fix** (a Node security release): `sudo bash deploy/nodesource.sh install`. It refreshes the package lists first, which `apt-daily.timer` does only daily, between 12:00 and 12:30 UTC, so a bare `apt-get install nodejs` can answer "already the newest version" while the release sits unfetched. It then takes the newest `nodejs` candidate, at adj 0 with needrestart listing only, and ends with `check`. `check` alone reads the lists as of the last update.
+**An out-of-cycle fix** (a Node security release): `sudo bash deploy/nodesource.sh install`. It refreshes the package lists first, which nothing does between runs, so a bare `apt-get install nodejs` can answer "already the newest version" while the release sits unfetched. It then takes the newest `nodejs` candidate, at adj 0 with needrestart listing only, and ends with `check`. `check` alone reads the lists as of the last update.
 
 ### Moving the major line
 
