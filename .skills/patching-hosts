@@ -3,27 +3,28 @@
 # Times are UTC. A malformed line makes the host report-only until fixed.
 
 class production
-# automatic (#113, operator 2026-11-03): unattended-upgrades takes -security daily
-# (apt-daily-upgrade.timer, moved to 13:00 + 60 m UTC, clear of the window), with no
-# restart and no reboot. The maintenance lane (-updates, the followed origins, the
-# held steps, any reboot or restart due) stays the attended run, in the window,
-# weekly. Host files: deploy/apt/apt.conf.d/, deploy/apt-daily*.timer.d/.
-posture automatic
+# scheduled (#168, operator 2026-12-03): one run a week takes everything, -security
+# included, so a -security fix waits up to 7 days (the owner's choice). The cohort
+# operator runs it, over Tailscale SSH as exedev, on a plan the owner approves; an
+# attended run in this repo's session is the fallback. The apt timers are masked
+# (#113's automatic files removed: docs/PATCHING.md § Patching).
+posture scheduled
 cadence weekly
 
 # --- when -----------------------------------------------------------------
-# The owner's weekly window, Monday night Pacific (operator, 2026-10-26):
-# 21:00-02:00 PST, 22:00-03:00 PDT. It opens as the broker's window closes
-# (CannObserv/broker#67), so the two hosts never patch at once and a bus flap
-# stays attributable to one. Every step's whole span must fit inside it, or
-# apply.sh refuses it.
-window Tue 05:00-10:00
+# The cohort operator's Tuesday cycle (#168): it launches at 03:00 Pacific (11:00Z
+# PST) and plans a host only on a window that opens after the launch and closes the
+# same day; it reads this line from main's HEAD at launch. Tuesday 06:00-15:59 PST,
+# 07:00-16:59 PDT: clear of the broker's Mon 23:00-05:00 (CannObserv/broker#67), so
+# the two hosts never patch at once and a bus flap stays attributable to one. Every
+# step's whole span must fit inside it, or apply.sh refuses it.
+window Tue 14:00-23:59
 
 # No quiet line. processor-drift.timer is OnUnitActiveSec=1h, AccuracySec=1min:
 # its ticks drift, so no fixed range fits, and a tick is a GitHub API read
-# and a Status check-in. processor-patching.timer (#113) ticks on the hour, the
-# same read and check-in, and reads this file's weekday window lines from the
-# release: a change here is a deploy (RUNTIME_FILES). Liveness checks in every 5 min from inside
+# and a Status check-in. processor-patching.timer (#113) is off since #168 (the
+# operator records its runs), but kept: it reads this file's weekday window lines
+# from the release, so a change here is a deploy (RUNTIME_FILES). Liveness checks in every 5 min from inside
 # `processor run`; a stop past its 900 s grace pages (docs/MONITORING.md § Liveness).
 
 # --- the service ----------------------------------------------------------
