@@ -69,6 +69,11 @@ HOST_CONFIGS=(
   "needrestart.conf.d/processor.conf=needrestart/conf.d/processor.conf"
   "disk-gc/disk-gc.conf=cannobserv/disk-gc/disk-gc.conf"
 )
+# Timers a deploy installs but never enables, even on a host that has none yet:
+# processor-patching.timer is off since #168, as the cohort operator records the
+# runs (docs/PATCHING.md § The patch-due check). Its alert check-ins page whatever
+# Status's pause says, so a rebuilt host must not start it. Enable by hand.
+DORMANT_TIMERS=(processor-patching.timer)
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 note() { echo "deploy: $*" >&2; }
@@ -489,6 +494,10 @@ enable_new_timers() {
   [[ -f "$backup/units.added" ]] || return 0
   while read -r name; do
     [[ "$name" == *.timer ]] || continue
+    if [[ " ${DORMANT_TIMERS[*]} " == *" $name "* ]]; then
+      note "$name is dormant: installed, not enabled (docs/PATCHING.md)"
+      continue
+    fi
     if sudo systemctl enable --now "$name"; then
       # --now starts it, and a timer whose OnBootSec has passed fires at once:
       # that first run is the one to read (CR 4).
