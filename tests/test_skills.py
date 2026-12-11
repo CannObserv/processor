@@ -4,11 +4,14 @@ Two discovery paths read one set: ``.claude/skills/<n>`` -> ``../../skills/<n>``
 ``../skills-vendor/<owner>-<repo>/skills/<n>``, so a committed override in ``skills/``
 shadows its vendor copy in both. The auto-refresh hook is two artifacts, a vendor
 symlink and its ``SessionStart`` registration; the symlink alone refreshes nothing.
+So is ``using-github-cli``'s ``gh-env.sh`` (#182), which hands each Bash call
+``GH_TOKEN`` without writing its value; upstream tests the hook itself.
 
 Every vendor link dangles until the submodules are initialised (fresh clone,
 ``git worktree add``): run ``bash .skills/doctor.sh``.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -20,6 +23,14 @@ CLAUDE_SKILLS = ROOT / ".claude" / "skills"
 VENDOR = ROOT / "skills-vendor"
 HOOK = ROOT / ".claude" / "hooks" / "skills-submodule-update.sh"
 INSTALL_REFRESH = SKILLS / "managing-skills" / "scripts" / "install-refresh.sh"
+GH_ENV = ROOT / ".claude" / "hooks" / "gh-env.sh"
+INSTALL_HOOK = SKILLS / "managing-skills" / "scripts" / "install-hook.sh"
+# using-github-cli/scripts/gh-env.install: the line its SKILL.md says to run.
+GH_ENV_ARGS = [
+    *("--hook", "gh-env.sh", "--skill", "using-github-cli", "--marker", "gh-env"),
+    *("--copy-fallback", "--timeout", "5"),
+]
+SETTINGS = ROOT / ".claude" / "settings.json"
 DOCTOR_HINT = "dangling: run `bash .skills/doctor.sh`"
 # using-mayfly-chat's leak pattern (references/security.md): the 22-char ID and the
 # 43-char key, so it matches a live URL and not the keyless view URL. Character
@@ -82,6 +93,61 @@ def test_refresh_hook_is_a_vendor_symlink_and_registered() -> None:
         ["bash", str(INSTALL_REFRESH), "--check"], cwd=ROOT, capture_output=True, text=True
     )
     assert check.returncode == 0, check.stdout + check.stderr
+
+
+def _session_start() -> list[dict]:
+    return [
+        h for g in json.loads(SETTINGS.read_text())["hooks"]["SessionStart"] for h in g["hooks"]
+    ]
+
+
+def test_gh_env_hook_is_a_vendor_symlink_and_registered_once() -> None:
+    """#182: the vendored hook replaced ours, which wrote the token's value (skills#748)."""
+    assert GH_ENV.is_symlink(), "a local copy wrote the value; re-run install-hook.sh"
+    assert "skills-vendor/" in str(GH_ENV.readlink()), GH_ENV.readlink()
+    assert GH_ENV.exists(), DOCTOR_HINT
+    entries = [h for h in _session_start() if h["command"].endswith("# gh-env")]
+    assert len(entries) == 1, entries
+    assert ".claude/hooks/gh-env.sh" in entries[0]["command"]
+    check = subprocess.run(
+        ["bash", str(INSTALL_HOOK), *GH_ENV_ARGS, "--check"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert check.returncode == 0, check.stdout + check.stderr
+
+
+def test_gh_env_args_are_the_skills_own() -> None:
+    """The arguments above are the manifest's, so a changed install line fails here."""
+    manifest = SKILLS / "using-github-cli" / "scripts" / "gh-env.install"
+    lines = [ln for ln in manifest.read_text().splitlines() if ln and not ln.startswith("#")]
+    assert lines[0].split() == GH_ENV_ARGS
+
+
+def test_the_refresh_registration_hands_its_hook_no_token(tmp_path: Path) -> None:
+    """The registered command, run as the harness runs it, against a stand-in hook.
+
+    Since gregoryfoster/skills#576 the hook finds the token itself, and hands it to its
+    ``gh`` and git calls only. A registration that exported it would reach the bumped
+    pointer's own installer before anyone reviewed the bump. #115's prefix
+    (``GH_TOKEN="${GH_TOKEN:-$(bash scripts/env-value.sh GH_TOKEN)}"``) is retired.
+    """
+    (entry,) = [h for h in _session_start() if "skills-submodule-update.sh" in h["command"]]
+    assert "env-value.sh" not in entry["command"]
+    assert "GH_TOKEN" not in entry["command"]
+    project = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(project)], check=True)
+    (project / ".env").write_text("GH_TOKEN=t\n")
+    stand_in = project / ".claude" / "hooks" / "skills-submodule-update.sh"
+    stand_in.parent.mkdir(parents=True)
+    stand_in.write_text(
+        '#!/usr/bin/env bash\nprintf %s "${GH_TOKEN-unset}" > "$CLAUDE_PROJECT_DIR/seen"\n'
+    )
+    env = {k: v for k, v in os.environ.items() if k != "GH_TOKEN"}
+    env["CLAUDE_PROJECT_DIR"] = str(project)
+    subprocess.run(["bash", "-c", entry["command"]], env=env, cwd=project, check=True)
+    assert (project / "seen").read_text() == "unset"
 
 
 def test_doctor_is_a_committed_copy() -> None:

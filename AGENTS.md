@@ -64,7 +64,7 @@ Python 3.12, uv, hatchling src layout, pytest, ruff.
 
 1. `/etc/processor/` (root, dir 700, files 600) — production: `.env` (`CO_PROCESSOR_*`, the broker credential), read by systemd, never by the service user; the GCS key and the Status key, handed over by `LoadCredential=` (#2, #35, #39). Managed by the operator. Commands needing it run as the service: `processor_cli` in [docs/PROVISIONING.md](docs/PROVISIONING.md#etcprocessor).
 2. `/etc/processor-deploy/co-pypi-reader.json` (`root:exedev 640`, dir 750) — the index reader's key, read by `scripts/co-pypi.sh` alone (#121).
-3. `.env` (repo root, git-ignored) — dev/agent secrets: `GH_TOKEN` (this repo; `.claude/hooks/gh-env.sh` exports it), `GH_TOKEN_<REPO>` (sibling repos, read). **Never commit, never print values.**
+3. `.env` (repo root, git-ignored) — dev/agent secrets: `GH_TOKEN` (this repo; read per call by `using-github-cli`'s hook), `GH_TOKEN_<REPO>` (sibling repos, read). **Never commit, never print values.**
 
 Settings via pydantic-settings, prefix `CO_PROCESSOR_` — **never `os.getenv`**. Anything naming a shared external resource takes a service-prefixed name.
 
