@@ -87,7 +87,7 @@ One skill since #115, which detects the stack: `Detected: toolchain uv`, with no
 
 ### Merging under `pr`
 
-The PR pass (Steps 1–7) ends with the PR open. `Closes #<n>` goes in the PR body, or `Refs #<n>` while a live check remains (the rule since #35, which upstream's `pr-mode.md` now writes for production-facing issues). **The merge is GitHub's, as a merge commit** (#184). `main`'s ruleset, with no bypass, refuses any push to it (`GH013`). It requires `lint` and `test` on a branch up to date with `main`, and allows only merge commits. Once they're green: `gh pr merge <n> --merge`. If `main` moved, first run `gh pr update-branch <n>` (it merges `main` in) and wait for the checks again. Never squash or rebase:
+The PR pass (Steps 1–7) ends with the PR open. `Closes #<n>` goes in the PR body, or `Refs #<n>` while a live check remains (the rule since #35, which upstream's `pr-mode.md` now writes for production-facing issues). **The merge is GitHub's, as a merge commit** (#184). `main`'s ruleset, with no bypass, refuses any push to it (`GH013`). It requires `lint` and `test` on a branch up to date with `main`, and allows only merge commits. Once they're green: `gh pr merge <n> --merge`. If `main` moved, first run `gh pr update-branch <n>` (it merges `main` in; a Dependabot PR: `@dependabot rebase` instead) and wait for the checks again. Never squash or rebase:
 - squashing loses the `CR N` commits (#9) and the ancestry the weekly measurement reads;
 - rebase-and-merge rewrites the SHAs, so CI's tested SHA wouldn't be what ships.
 
