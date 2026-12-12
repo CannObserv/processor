@@ -837,7 +837,8 @@ class TestTheCIGate:
     """#34: a deploy needs the commit's CI green, as status#11 shipped it.
 
     The run that decides is the newest push run of ci.yml on main for exactly
-    this commit. Every FF merge here has a pull_request run on the same SHA too.
+    this commit. A PR head fast-forwarded here before #184 has a pull_request run
+    on the same SHA too.
     """
 
     @staticmethod
@@ -972,7 +973,7 @@ class TestTheCIGate:
         assert_nothing_built(w)
 
     def test_a_commit_behind_the_tip_with_no_run_is_refused_at_once(self, w: Env) -> None:
-        """An FF merge pushes many commits, and GitHub runs CI on the push's newest
+        """A merge pushes many commits, and GitHub runs CI on the push's newest
         only: #33 put 21 commits on main, and only fe19a2b has a push run."""
         middle = w.git("rev-parse", "--short=12", "HEAD")
         w.commit("tip")
@@ -995,7 +996,7 @@ class TestTheCIGate:
     def test_a_run_of_another_kind_alone_does_not_count(
         self, w: Env, event: str, branch: str
     ) -> None:
-        """Every FF merge has a pull_request run beside its push run, on the same SHA."""
+        """A PR head fast-forwarded before #184 has a pull_request run beside its push run."""
         w.ci_answers([ci_run(8, w.head(), event=event, branch=branch)])
         w.ci_jobs(8)
         result = w.deploy(PROCESSOR_DEPLOY_CI_WAIT_SECONDS="0")

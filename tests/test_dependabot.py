@@ -11,14 +11,14 @@ erroring anywhere a person looks, so each property is pinned here.
   Dependabot *security updates* ignore this file. They are on in Settings → Code
   security (operator, 2026-11-03, #112), which no test can read. Since #121 they
   resolve co-core from the co-pypi index over OIDC (proven by run 42338249411), and
-  each PR lands by hand
-  (docs/DEPENDENCIES.md § CI pins and Dependabot).
+  each PR lands by hand, as a GitHub merge commit (#184; docs/DEPENDENCIES.md § CI
+  pins and Dependabot).
 * **Every workflow pins each action as ``@<sha> # vX.Y.Z``.** Dependabot proposes
   in the pin's own form, so a SHA and its comment move together.
 * **The open-PR limit outlasts a full batch**, derived from the workflows: past
   it Dependabot opens nothing and says so nowhere.
-* **The prefix is one of AGENTS.md's commit types**, because a Dependabot PR lands
-  by fast-forwarding its commit onto ``main``.
+* **The prefix is one of AGENTS.md's commit types**, because a Dependabot PR's commit
+  lands on ``main``, as its merge commit's parent (#184).
 
 No ``exclude-paths``: unlike broker, no workflow here is generated.
 """
