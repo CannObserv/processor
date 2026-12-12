@@ -837,8 +837,8 @@ class TestTheCIGate:
     """#34: a deploy needs the commit's CI green, as status#11 shipped it.
 
     The run that decides is the newest push run of ci.yml on main for exactly
-    this commit. A PR head fast-forwarded here before #184 has a pull_request run
-    on the same SHA too.
+    this commit. A PR's head on main (since #184, a merge commit's parent) has a
+    pull_request run on the same SHA too.
     """
 
     @staticmethod
@@ -996,7 +996,7 @@ class TestTheCIGate:
     def test_a_run_of_another_kind_alone_does_not_count(
         self, w: Env, event: str, branch: str
     ) -> None:
-        """A PR head fast-forwarded before #184 has a pull_request run beside its push run."""
+        """A PR's head on main has a pull_request run beside any push run, on the same SHA."""
         w.ci_answers([ci_run(8, w.head(), event=event, branch=branch)])
         w.ci_jobs(8)
         result = w.deploy(PROCESSOR_DEPLOY_CI_WAIT_SECONDS="0")
