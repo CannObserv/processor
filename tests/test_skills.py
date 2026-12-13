@@ -153,13 +153,8 @@ def test_the_refresh_registration_hands_its_hook_no_token(tmp_path: Path) -> Non
     assert (project / "seen").read_text() == "unset"
 
 
-def test_doctor_is_a_committed_copy() -> None:
-    doctor = ROOT / ".skills" / "doctor.sh"
-    assert doctor.is_file() and not doctor.is_symlink()
-
-
-def test_no_mayfly_channel_url_is_committable() -> None:
-    """A channel URL is read, write and delete access; it never reaches a durable store."""
+def _committable_files() -> list[Path]:
+    """Tracked and unignored untracked files, regular files only (no links, no gitlinks)."""
     listed = subprocess.run(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         cwd=ROOT,
@@ -168,10 +163,20 @@ def test_no_mayfly_channel_url_is_committable() -> None:
         check=True,
     ).stdout.split("\0")
     files = [ROOT / f for f in listed if f]
+    return [f for f in files if f.is_file() and not f.is_symlink()]
+
+
+def test_doctor_is_a_committed_copy() -> None:
+    doctor = ROOT / ".skills" / "doctor.sh"
+    assert doctor.is_file() and not doctor.is_symlink()
+
+
+def test_no_mayfly_channel_url_is_committable() -> None:
+    """A channel URL is read, write and delete access; it never reaches a durable store."""
     leaks = [
         str(f.relative_to(ROOT))
-        for f in files
-        if f.is_file() and not f.is_symlink() and CHANNEL_URL.search(f.read_text(errors="ignore"))
+        for f in _committable_files()
+        if CHANNEL_URL.search(f.read_text(errors="ignore"))
     ]
     assert not leaks, leaks
 
@@ -183,19 +188,11 @@ def test_no_doc_expands_a_sibling_token_variable() -> None:
     ``env-value.sh GH_TOKEN_<REPO>`` (AGENTS.md § Cross-repo Policy). The warrant files
     quote the retired idiom as the line they judged.
     """
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split("\0")
-    quoted = {".skills/context-loss-ok", ".skills/context-claims-ok"}
-    files = [ROOT / f for f in listed if f and f not in quoted]
+    quoted = {ROOT / ".skills" / "context-loss-ok", ROOT / ".skills" / "context-claims-ok"}
     hits = [
         str(f.relative_to(ROOT))
-        for f in files
-        if f.is_file() and not f.is_symlink() and SIBLING_TOKEN.search(f.read_text(errors="ignore"))
+        for f in _committable_files()
+        if f not in quoted and SIBLING_TOKEN.search(f.read_text(errors="ignore"))
     ]
     assert not hits, hits
 
