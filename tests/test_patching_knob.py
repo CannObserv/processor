@@ -153,7 +153,7 @@ def test_the_dormant_components_are_purged() -> None:
 
 
 def test_the_window_is_the_owners() -> None:
-    """The cohort operator's Tuesday cycle (#168): it launches at 03:00 Pacific and
+    """The cohort operator's Tuesday cycle (#168): it launches at 12:00Z and
     plans a host only on a window that opens after the launch and closes the same
     day. Clear of the broker's Mon 23:00-05:00, so the two hosts never patch at once.
     Every step must fit inside it."""
@@ -164,13 +164,16 @@ def test_the_window_is_the_owners() -> None:
 def test_the_host_reports_daily_to_the_inventory_service() -> None:
     """The operator plans a host only on a reading under 36 h old (#168; the skill's
     report.md). ``<vm>`` is the exe.dev VM's name, never read from ``hostname``; the
-    key file is root's, installed by the owner, and nothing here reads it."""
+    key file is root's, installed by the owner, and nothing here reads it. ``at`` is
+    the operator's named time (#181, gregoryfoster/skills#753): 20 min before its
+    12:00Z launch, the 5-min fixed delay plus the run's ``TimeoutStartSec=15min``."""
     report = _resolved()["report"]
     assert report is not None, "the knob has no report line"
-    assert (report["vm"], report["url"], report["key_file"]) == (
+    assert (report["vm"], report["url"], report["key_file"], report["at"]) == (
         "co-processor",
         "http://provisioner:9000",
         "/etc/patching-hosts/inventory-key",
+        "11:40",
     )
 
 
