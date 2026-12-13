@@ -79,6 +79,7 @@ One skill since #115, which detects the stack: `Detected: toolchain uv`, with no
 | Knob | Value | Why |
 |---|---|---|
 | `merge_mode` | `pr` | Work lands through a PR, never a local merge. Steps 2.5–8 take their `pr` lines, and `using-git-worktrees` Phase 4 is skipped |
+| `pr_merge` | `on-green` | A ship merges its own PR once every check on the pushed head is green, then runs the post-merge pass (#191): [§ Merging under `pr`](#merging-under-pr). Absent is `review`: the ship stops at the open PR |
 | `deploy_command` | `setsid -w scripts/deploy.sh` | The release deploy (#2). `-w` keeps the deploy's exit code (broker#123). The skill appends the pushed SHA |
 | `doc-sensitive-paths`, `doc-sections` | tailored | Committed together, or every hit says which half is the default. A dead entry, a missing doc or a missing heading fails `tests/test_shipping_knobs.py` |
 | `gate-stamp-inputs` | `.env` | Replaces the default, so `.env` is named again (`tests/test_child.py` probes it). `.wheelhouse/*` left with #121: no untracked file decides which co-core installs |
@@ -87,13 +88,23 @@ One skill since #115, which detects the stack: `Detected: toolchain uv`, with no
 
 ### Merging under `pr`
 
-The PR pass (Steps 1–7) ends with the PR open. `Closes #<n>` goes in the PR body, or `Refs #<n>` while a live check remains (the rule since #35, which upstream's `pr-mode.md` now writes for production-facing issues). **The merge is GitHub's, as a merge commit** (#184). `main`'s ruleset, with no bypass, refuses any push to it (`GH013`). It requires `lint` and `test` on a branch up to date with `main`, and allows only merge commits. Once they're green: `gh pr merge <n> --merge`. If `main` moved, first run `gh pr update-branch <n>` (it merges `main` in; a Dependabot PR: `@dependabot rebase` instead) and wait for the checks again. Never squash or rebase:
+The PR pass (Steps 1–7) opens the PR. `Closes #<n>` goes in the PR body, or `Refs #<n>` while a live check remains (the rule since #35, which upstream's `pr-mode.md` now writes for production-facing issues). **The merge is GitHub's, as a merge commit** (#184). `main`'s ruleset, with no bypass, refuses any push to it (`GH013`). It requires `lint` and `test` on a branch up to date with `main`, and allows only merge commits. Never squash or rebase:
 - squashing loses the `CR N` commits (#9) and the ancestry the weekly measurement reads;
 - rebase-and-merge rewrites the SHAs, so CI's tested SHA wouldn't be what ships.
 
 A merge commit keeps the PR's head as a parent, and on an up-to-date branch its tree is the head's. `ci.yml`'s push run on `main` then tests it in full, and that's the run `deploy.sh` reads.
 
-The post-merge pass runs as written: once `gh pr view` shows `MERGED`, its `git pull --ff-only` brings the merge into this checkout. Step 8 then offers `run-deploy-command.sh`, which runs only on `main` equal to `origin/main`. **It offers after every merge, whatever it touched.** Decline unless the merge touched a `processor.drift.RUNTIME_*` path (AGENTS.md → Workflow). A needless deploy is safe, but it restarts `processor`. The deploy can outlast a 10-minute tool call (it waits up to 600 s on CI), so run it in the background and read `journalctl -t processor-deploy` for the verdict. `scripts/deploy.sh` uses a bare `sudo`: exedev's is passwordless, and under `setsid` with no tty it fails rather than prompts. `worktree-destroy.sh` accepts the merged branch by ancestry.
+**A ship merges on green** (`.skills/pr_merge`, #191; upstream's `pr-mode.md` § Merge on green). After Step 6 it runs `pr-merge.sh merge <m> <head>`. That waits until every check run and status on the pushed head is green, `uv audit (report-only)` included, not only the required two. Then it merges with `--merge --match-head-commit <head>`, and the post-merge pass runs in the same ship. The wait defaults to 30 minutes, and a Bash tool call stops at 10: run it in the background, or with `--timeout 540` and again on exit 4. On exits 1, 3, 4 and 5 nothing is merged and the PR stays open:
+- **exit 1, a red check.** Read the job's log. Re-run or fix it only with the operator (a `uv audit (report-only)` failure too), then "ship it" again;
+- **exit 4, still pending.** "ship it" again resumes the wait;
+- **exit 5, refused.** For a PR behind `main`: in the worktree, `git fetch origin && git merge origin/main`, then "ship it" (gated, attested, pushed). Not `gh pr update-branch`: the worktree's head would lag the PR's, so the next ship's push and merge are both refused;
+- **exit 3, no check on the head.** Ask the operator; never pass `--allow-no-checks` unasked.
+
+Exit 2 is no verdict: `gh` or the knob failed, and after a failed `gh pr merge` whether it merged is unknown. Fix what it names and run it again: it answers 0 if the PR merged.
+
+**By hand,** for the PRs no ship carries: the refresh PR, the weekly cadence PR (close and reopen it first for CI), and Dependabot's. Run `bash skills/shipping-work/scripts/pr-merge.sh merge <n> <head>`, `<head>` from `gh pr view <n> --json headRefOid -q .headRefOid` (the refresh PR #190 merged that way), or `gh pr merge <n> --merge` once `lint` and `test` are green. If `main` moved, first `gh pr update-branch <n>` (a Dependabot PR: `@dependabot rebase`) and wait for the checks again.
+
+The post-merge pass runs as written. On a ship it follows the merge; after a hand merge, "ship it" starts it once `gh pr view` shows `MERGED`. Its `git pull --ff-only` brings the merge into this checkout (after a ship's merge, also `git submodule update --init --recursive`). Step 8 then offers `run-deploy-command.sh`, which runs only on `main` equal to `origin/main`. **It offers after every merge, whatever it touched.** Decline unless the merge touched a `processor.drift.RUNTIME_*` path (AGENTS.md → Workflow). A needless deploy is safe, but it restarts `processor`. The deploy can outlast a 10-minute tool call (it waits up to 600 s on CI), so run it in the background and read `journalctl -t processor-deploy` for the verdict. `scripts/deploy.sh` uses a bare `sudo`: exedev's is passwordless, and under `setsid` with no tty it fails rather than prompts. `worktree-destroy.sh` accepts the merged branch by ancestry.
 
 ## Context budget
 
