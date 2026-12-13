@@ -194,6 +194,27 @@ def _vendor_of(name: str) -> str:
     return _frontmatter(entry / "SKILL.md")["overrides"].split("/")[0]
 
 
+#: Names upstream writes to show the ``superpowers:<n>`` syntax, never to invoke a
+#: skill: superpowers v7.1.0's ``using-superpowers/references/hermes-tools.md`` (#187).
+PLACEHOLDERS = frozenset({"skill-name"})
+
+
+def _invocations(text: str) -> set[str]:
+    """The skills ``text`` invokes as ``superpowers:<n>``, placeholders aside."""
+    return set(re.findall(r"superpowers:([\w-]+)", text)) - PLACEHOLDERS
+
+
+def test_a_placeholder_is_no_invocation() -> None:
+    """superpowers v7.1.0's ``hermes-tools.md`` shows the syntax with
+    ``superpowers:skill-name`` (#187): an example, not a skill. A real name still
+    counts, resolvable or not."""
+    text = (
+        '| Invoke a skill | `skill_view("superpowers:skill-name")` |\n'
+        "Use superpowers:brainstorming, then superpowers:no-such-skill."
+    )
+    assert _invocations(text) == {"brainstorming", "no-such-skill"}
+
+
 def test_superpowers_invocations_resolve_here() -> None:
     """A superpowers skill's ``superpowers:<n>`` is ``skills/<n>``; AGENTS.md maps strays."""
     agents = (ROOT / "AGENTS.md").read_text()
@@ -202,10 +223,7 @@ def test_superpowers_invocations_resolve_here() -> None:
     for n in ours:
         assert (SKILLS / n / "SKILL.md").is_file(), (n, DOCTOR_HINT)
     invoked = {
-        m
-        for n in ours
-        for md in (SKILLS / n).rglob("*.md")
-        for m in re.findall(r"superpowers:([\w-]+)", md.read_text())
+        m for n in ours for md in (SKILLS / n).rglob("*.md") for m in _invocations(md.read_text())
     }
     missing = sorted(n for n in invoked if not (SKILLS / n).exists())
     assert not missing, missing
