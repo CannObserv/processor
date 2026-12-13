@@ -60,7 +60,7 @@ def _ship(script: str, repo: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def test_merge_mode_is_pr(scratch: Path) -> None:
-    """Work lands through a PR (#9's convention); the FF merge is docs/SKILLS.md's."""
+    """Work lands through a PR (#9's convention), as a merge commit (#184): docs/SKILLS.md."""
     out = _ship("merge-mode.sh", scratch)
     assert (out.returncode, out.stdout.strip()) == (0, "pr"), out.stderr
 

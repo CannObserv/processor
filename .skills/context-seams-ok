@@ -9,7 +9,7 @@
 .claude/hooks/socraticode-health.sh :: repo's AGENTS.md. The graph is judged against the server answering the
 .github/dependabot.yml :: # co-core pin and holds the extraction stack (AGENTS.md, #71). Security updates
 .socraticodecontextartifacts.json :: "path": "./AGENTS.md",
-docs/DEPENDENCIES.md :: - The commit CI tested is the commit that lands, and its subject (`chore: bump …`) already follows AGENTS.md.
+docs/DEPENDENCIES.md :: - The commit CI tested lands as the merge commit's parent, and its subject (`chore: bump …`) already follows AGENTS.md.
 docs/SOCRATICODE.md :: Detail doc for the `## Code Exploration Policy` block in `AGENTS.md`: that
 docs/SOCRATICODE.md :: after it, not in `AGENTS.md`.
 docs/SOCRATICODE.md :: | `low` | the advisory fired; with no ruling, < 0.1 edges/file | dependency questions go to `grep`; the `AGENTS.md` bloc
@@ -47,7 +47,7 @@ docs/PROVISIONING.md :: What the operator set up once, on `co-processor` and aro
 docs/SKILLS.md :: **gregoryfoster-skills (16):** `auditing-ci-cost` (CI since #12), `coordinating-epics` (#24 since #52), `curating-contex
 docs/SKILLS.md :: - **Superpowers' `using-git-worktrees` and `writing-plans` are not linked**: gregoryfoster's own, same-named, win. So br
 docs/SKILLS.md :: None since #62. `brainstorming` was one, synced from v6.4.2 to move the design doc to `docs/specs/`, until v7 deferred t
-docs/SKILLS.md :: The post-merge pass runs as written. Its `git pull --ff-only` is a no-op after the push. Step 8 then offers `run-deploy-
+docs/SKILLS.md :: The post-merge pass runs as written: once `gh pr view` shows `MERGED`, its `git pull --ff-only` brings the merge into th
 docs/SKILLS.md :: `curating-context` holds `AGENTS.md` to 6,000 tokens and each live doc under `docs/` (not `plans/`, `specs/`) to 10,000
 tests/test_deploy.py :: by its own commit's deploy.sh (docs/DEPLOYMENT.md § Rollback)."""
 tests/test_drift.py :: world.lag(hours=72, files=["docs/DEPLOYMENT.md", "tests/test_drift.py"])

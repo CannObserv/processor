@@ -60,20 +60,19 @@ gh api repos/<owner>/<action>/git/ref/tags/<tag> --jq '.object.type + " " + .obj
 
   None of these is the bump's fault, so the fix belongs on the CI side. Don't take the bump to make it green.
 
-**How a Dependabot PR lands:** fast-forwarded in this checkout, on `main`, like every other PR. Never squashed, and never by switching this checkout's branch.
+**How a Dependabot PR lands:** like every other PR, as a GitHub merge commit ([SKILLS.md § Merging under `pr`](SKILLS.md#merging-under-pr), #184). Never squashed.
 
 ```bash
 # Read the action's release notes, not just the diff: a major can change inputs.
 gh pr comment <N> --body "@dependabot rebase"   # only if main moved; wait for the force-push
-gh pr checks <N> --watch                        # green on the commit that lands
+gh pr checks <N> --watch                        # lint and test green on its head
 # check the PR's new SHA against its tag, as under Pins above
-git fetch origin "$(gh pr view <N> --json headRefName -q .headRefName)"
-git merge --ff-only FETCH_HEAD
-git push origin main                            # GitHub marks the PR merged
+gh pr merge <N> --merge
+git pull --ff-only                              # in this checkout
 ```
 
-- The commit CI tested is the commit that lands, and its subject (`chore: bump …`) already follows AGENTS.md.
-- Land one PR at a time. After each push, the next may need `@dependabot rebase`.
+- The commit CI tested lands as the merge commit's parent, and its subject (`chore: bump …`) already follows AGENTS.md.
+- Land one PR at a time. After each merge, the next is behind `main`: `@dependabot rebase` it, never `gh pr update-branch`, a push of someone else's.
 - A major passes `tests/test_ci.py`'s floor (`ACTIONS`) as it is. Raising the floor is a PR of its own: never push to Dependabot's branch, since Dependabot stops rebasing a PR someone else has pushed to.
 - **No deploy:** an action bump touches `.github/` alone, which is outside `RUNTIME_*` ([MONITORING.md § The drift check](MONITORING.md#the-drift-check)).
 

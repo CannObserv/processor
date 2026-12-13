@@ -248,10 +248,11 @@ def _attest(ci: dict) -> dict:
 
 
 def test_the_attest_step_reads_the_heads_combined_status_on_a_pr_only(ci: dict) -> None:
-    """Only on a PR. Processor merges by fast-forward, so main's push run is on the
-    PR's head SHA, which carries its ``gate/local``: a read there would skip the full
-    suite on the run deploy.sh reads. The combined status keeps each context's latest
-    state; a page is 30 contexts unless asked for more."""
+    """Only on a PR. A commit fast-forwarded onto main before #184 is its PR's head,
+    which carries ``gate/local``: a read on main's push run would skip the full suite
+    on the run deploy.sh reads. Since #184 main's tip is an ungated merge commit. The
+    combined status keeps each context's latest state; a page is 30 contexts unless
+    asked for more."""
     step = _attest(ci)
     assert step["if"] == "github.event_name == 'pull_request'"
     assert step["env"] == {
