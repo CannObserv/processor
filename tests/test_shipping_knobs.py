@@ -1,10 +1,11 @@
 """The ``.skills/`` knobs the vendored ``shipping-work`` reads hold what #115 chose.
 
-``merge_mode``, ``deploy_command`` and ``attest-local-gate`` are read by the skill's
-own readers, never re-parsed here: a knob that is present but unusable is exit 2
-there, never the default. The first two read the *primary* checkout (a linked
-worktree would read the main checkout's), and the third the commit at ``HEAD``, so
-each runs in a scratch repo holding only the knobs, committed. The doc-check
+``merge_mode``, ``pr_merge``, ``deploy_command`` and ``attest-local-gate`` are read
+by the skill's own readers, never re-parsed here: a knob that is present but unusable
+is exit 2 there, never the default. The first three read the *primary* checkout (a
+linked worktree would read the main checkout's), and the last the commit at ``HEAD``,
+so each runs in a scratch repo holding only the knobs, committed. An absent knob is
+left out of it, so its reader answers its default and its pin fails on that. The doc-check
 pair gets the dead-entry check upstream lacks for single entries: one entry that
 matches nothing is a hole the gate never reports, while the gate does fail a list
 that matches nothing at all.
@@ -21,7 +22,12 @@ ROOT = Path(__file__).resolve().parent.parent
 KNOBS = ROOT / ".skills"
 SHIP = ROOT / "skills" / "shipping-work" / "scripts"
 DOCTOR_HINT = "dangling: run `bash .skills/doctor.sh`"
-KNOBS_READ = (".skills/merge_mode", ".skills/deploy_command", ".skills/attest-local-gate")
+KNOBS_READ = (
+    ".skills/merge_mode",
+    ".skills/pr_merge",
+    ".skills/deploy_command",
+    ".skills/attest-local-gate",
+)
 
 
 def _lines(name: str) -> list[str]:
@@ -43,7 +49,7 @@ def scratch(tmp_path: Path) -> Path:
     origin, repo = tmp_path / "origin.git", tmp_path / "repo"
     subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
     subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
-    for rel in (*KNOBS_READ, "scripts/deploy.sh"):
+    for rel in (*(k for k in KNOBS_READ if (ROOT / k).exists()), "scripts/deploy.sh"):
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, repo / rel)
     _git(repo, "add", "-A")
@@ -63,6 +69,13 @@ def test_merge_mode_is_pr(scratch: Path) -> None:
     """Work lands through a PR (#9's convention), as a merge commit (#184): docs/SKILLS.md."""
     out = _ship("merge-mode.sh", scratch)
     assert (out.returncode, out.stdout.strip()) == (0, "pr"), out.stderr
+
+
+def test_pr_merge_is_on_green(scratch: Path) -> None:
+    """A ship merges its PR once every check on the pushed head is green (#191,
+    skills#760): docs/SKILLS.md. Absent reads ``review``, the ship stopping at Step 7."""
+    out = _ship("pr-merge.sh", scratch, "mode")
+    assert (out.returncode, out.stdout.strip()) == (0, "on-green"), out.stderr
 
 
 def test_deploy_command_is_the_release_deploy(scratch: Path) -> None:

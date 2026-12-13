@@ -30,6 +30,7 @@ skills/
 .gitmodules
 .githooks/
 merge_mode
+pr_merge
 deploy_command
 doc-sensitive-paths
 doc-sections

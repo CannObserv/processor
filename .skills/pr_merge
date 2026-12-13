@@ -1,0 +1,7 @@
+# A ship merges its own PR (#191, skills#760): `pr-merge.sh merge` waits until
+# every check on the pushed head is green, merges it as a merge commit, and the
+# post-merge pass (pull, cleanup, the deploy offer) runs in the same ship. A red
+# check, a timeout, a behind or blocked PR stops it with nothing merged. Read
+# from the primary checkout; absent is `review`, stopping at the open PR:
+# docs/SKILLS.md § Merging under pr.
+on-green
