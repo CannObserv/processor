@@ -44,7 +44,7 @@ def _git(cwd: Path, *args: str) -> str:
 
 @pytest.fixture
 def scratch(tmp_path: Path) -> Path:
-    """A repo on ``main``, pushed to a bare origin, holding the knobs and deploy.sh."""
+    """A repo on ``main``, pushed to a bare origin, holding the knobs present and deploy.sh."""
     assert (SHIP / "merge-mode.sh").is_file(), DOCTOR_HINT
     origin, repo = tmp_path / "origin.git", tmp_path / "repo"
     subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
