@@ -94,11 +94,13 @@ The PR pass (Steps 1–7) opens the PR. `Closes #<n>` goes in the PR body, or `R
 
 A merge commit keeps the PR's head as a parent, and on an up-to-date branch its tree is the head's. `ci.yml`'s push run on `main` then tests it in full, and that's the run `deploy.sh` reads.
 
-**A ship merges on green** (`.skills/pr_merge`, #191; upstream's `pr-mode.md` § Merge on green). After Step 6 it runs `pr-merge.sh merge <m> <head>`. That waits until every check run and status on the pushed head is green, the report-only `uv audit` included, not only the required two. Then it merges with `--merge --match-head-commit <head>`, and the post-merge pass runs in the same ship. The wait defaults to 30 minutes, and a Bash tool call stops at 10: run it in the background, or with `--timeout 540` and again on exit 4. When it stops, nothing is merged and the PR stays open:
+**A ship merges on green** (`.skills/pr_merge`, #191; upstream's `pr-mode.md` § Merge on green). After Step 6 it runs `pr-merge.sh merge <m> <head>`. That waits until every check run and status on the pushed head is green, the report-only `uv audit` included, not only the required two. Then it merges with `--merge --match-head-commit <head>`, and the post-merge pass runs in the same ship. The wait defaults to 30 minutes, and a Bash tool call stops at 10: run it in the background, or with `--timeout 540` and again on exit 4. On exits 1, 3, 4 and 5 nothing is merged and the PR stays open:
 - **exit 1, a red check.** Read the job's log. Re-run or fix it only with the operator (an `audit` failure too), then "ship it" again;
 - **exit 4, still pending.** "ship it" again resumes the wait;
 - **exit 5, refused.** For a PR behind `main`: in the worktree, `git fetch origin && git merge origin/main`, then "ship it" (gated, attested, pushed). Not `gh pr update-branch`: the worktree's head would lag the PR's, so the next ship's push and merge are both refused;
 - **exit 3, no check on the head.** Ask the operator; never pass `--allow-no-checks` unasked.
+
+Exit 2 is no verdict: `gh` or the knob failed, and after a failed `gh pr merge` whether it merged is unknown. Fix what it names and run it again: it answers 0 if the PR merged.
 
 **By hand,** for the PRs no ship carries: the refresh PR, the weekly cadence PR (close and reopen it first for CI), and Dependabot's. Run `bash skills/shipping-work/scripts/pr-merge.sh merge <n> <head>` (the refresh PR #190 merged that way), or `gh pr merge <n> --merge` once `lint` and `test` are green. If `main` moved, first `gh pr update-branch <n>` (a Dependabot PR: `@dependabot rebase`) and wait for the checks again.
 
