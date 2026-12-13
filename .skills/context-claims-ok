@@ -1,2 +1,9 @@
 # curating-context claims warrants (prove-no-loss.sh --claims). Grammar: `--help`.
 # None for #126 part 2: no line was tightened. Part 1's are in git history.
+
+# #193, judged 2026-12-13 against origin/main c1a2111: the idiom expanded a
+# variable no session sets (`gh` then asks for `gh auth login`, exit 4); the
+# per-call `env-value.sh` form replaces it.
+# @run base=c1a211188576 file=AGENTS.md
+disproven :: GH_TOKEN=$GH_TOKEN_<REPO> gh …
+# @run end

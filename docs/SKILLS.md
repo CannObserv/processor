@@ -70,6 +70,8 @@ bash .skills/doctor.sh                                   # initialises both subm
 bash scripts/co-pypi.sh uv sync
 ```
 
+After the first `uv sync` in a fresh checkout, `uv sync --reinstall-package processor` if `import processor` fails.
+
 Destroying one needs `--force` once its submodules are initialised (git refuses otherwise); check `git status` is clean first.
 
 ## Shipping: `shipping-work`

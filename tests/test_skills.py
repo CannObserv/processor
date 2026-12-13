@@ -36,6 +36,9 @@ DOCTOR_HINT = "dangling: run `bash .skills/doctor.sh`"
 # 43-char key, so it matches a live URL and not the keyless view URL. Character
 # classes cannot match their own text.
 CHANNEL_URL = re.compile(r"/c/[A-Za-z0-9_-]{22}#[A-Za-z0-9_-]{43}")
+# #193's retired idiom: GH_TOKEN set from an expanded GH_TOKEN_<REPO>, quoted or braced.
+# Never quote it literally here: this file is one the test reads.
+SIBLING_TOKEN = re.compile(r"GH_TOKEN=\"?\$\{?GH_TOKEN_")
 
 
 def _names(directory: Path) -> list[str]:
@@ -171,6 +174,30 @@ def test_no_mayfly_channel_url_is_committable() -> None:
         if f.is_file() and not f.is_symlink() and CHANNEL_URL.search(f.read_text(errors="ignore"))
     ]
     assert not leaks, leaks
+
+
+def test_no_doc_expands_a_sibling_token_variable() -> None:
+    """#193: no session exports ``GH_TOKEN_<REPO>``, so expanding one runs ``gh`` bare.
+
+    ``gh`` then asks for ``gh auth login``. A sibling token is read per call, as data:
+    ``env-value.sh GH_TOKEN_<REPO>`` (AGENTS.md § Cross-repo Policy). The warrant files
+    quote the retired idiom as the line they judged.
+    """
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\0")
+    quoted = {".skills/context-loss-ok", ".skills/context-claims-ok"}
+    files = [ROOT / f for f in listed if f and f not in quoted]
+    hits = [
+        str(f.relative_to(ROOT))
+        for f in files
+        if f.is_file() and not f.is_symlink() and SIBLING_TOKEN.search(f.read_text(errors="ignore"))
+    ]
+    assert not hits, hits
 
 
 def test_skills_md_inventory_matches_the_links() -> None:
