@@ -181,12 +181,13 @@ def test_no_mayfly_channel_url_is_committable() -> None:
     assert not leaks, leaks
 
 
-def test_no_doc_expands_a_sibling_token_variable() -> None:
+def test_nothing_expands_a_sibling_token_variable() -> None:
     """#193: no session exports ``GH_TOKEN_<REPO>``, so expanding one runs ``gh`` bare.
 
     ``gh`` then asks for ``gh auth login``. A sibling token is read per call, as data:
     ``env-value.sh GH_TOKEN_<REPO>`` (AGENTS.md § Cross-repo Policy). The warrant files
-    quote the retired idiom as the line they judged.
+    quote the retired idiom as the line they judged; every other file is scanned,
+    code as well as docs, since a script expanding it is as broken as a doc.
     """
     quoted = {ROOT / ".skills" / "context-loss-ok", ROOT / ".skills" / "context-claims-ok"}
     hits = [
