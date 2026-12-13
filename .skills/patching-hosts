@@ -12,10 +12,10 @@ posture scheduled
 cadence weekly
 
 # --- when -----------------------------------------------------------------
-# The cohort operator's Tuesday cycle (#168): it launches at 03:00 Pacific (11:00Z
-# PST) and plans a host only on a window that opens after the launch and closes the
-# same day; it reads this line from main's HEAD at launch. Tuesday 06:00-15:59 PST,
-# 07:00-16:59 PDT: clear of the broker's Mon 23:00-05:00 (CannObserv/broker#67), so
+# The cohort operator's Tuesday cycle (#168): it launches at 12:00Z and plans a
+# host only on a window that opens after the launch and closes the same day; it
+# reads this line from main's HEAD at launch. Tuesday 06:00-15:59 PST, 07:00-16:59
+# PDT: clear of the broker's Mon 23:00-05:00 (CannObserv/broker#67), so
 # the two hosts never patch at once and a bus flap stays attributable to one. Every
 # step's whole span must fit inside it, or apply.sh refuses it.
 window Tue 14:00-23:59
@@ -85,5 +85,7 @@ records CannObserv/processor
 # install-report.sh from the main checkout, whose submodule root then runs daily:
 # after a skills bump, git submodule update there, then --check (docs/PATCHING.md
 # § The daily report). The key file is root's, 0600, installed by the owner; never
-# read here.
-report co-processor http://provisioner:9000 /etc/patching-hosts/inventory-key
+# read here. at 11:40 (#181, gregoryfoster/skills#753): 20 min before the operator's
+# 12:00Z launch, the operator's named time, so its plan reads a reading minutes old.
+# A knob change re-renders the timer only at a re-install: --check then exits 1.
+report co-processor http://provisioner:9000 /etc/patching-hosts/inventory-key at 11:40
