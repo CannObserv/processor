@@ -2,6 +2,8 @@
 # #126 part 2, judged 2026-11-10 against origin/main 1c1312c: § Patching and
 # § Node.js moved from docs/DEPLOYMENT.md to docs/PATCHING.md. Part 1's entries
 # (judged against e81eb9f) are in git history.
+# Stamped historical by #193 (CR 8): these lines are gone at every base since.
+# @run base=1c1312c
 
 # AGENTS.md's Patching and Node.js rows now link docs/PATCHING.md; the Detail
 # Docs line for DEPLOYMENT.md lost patching and Node.js to a PATCHING.md line.
@@ -37,3 +39,15 @@ docs/DEPLOYMENT.md :: retarget :: Then the host configs under `deploy/` (`HOST_C
 # Refuted on co-processor 2026-11-10 (fresh-eyes review): both apt timers have
 # stamps under /var/lib/systemd/timers/ since their first runs (12:14Z, 13:42Z).
 docs/DEPLOYMENT.md :: disproven :: The first unattended run reads in `journalctl -u apt-daily-upgrade` and `/var/log/unattended-upgrades/unattended-upgrades.log` (root). No apt timer has a stamp under `/var/lib/systemd/timers/` (measured 2026-11-05), so `Persistent=true` has no missed run to catch up: enabling fires nothing, and the first run is the next 13:00. **To go back to `scheduled`:** `sudo systemctl disable --now` and `mask` both timers, remove `processor-periodic`, and set the knob's `posture`.
+# @run end
+
+# #193, judged 2026-12-13 against origin/main c1a2111. § Cross-repo Policy's
+# sibling-token idiom expanded a variable no session sets (`env` holds no
+# GH_TOKEN_*; `GH_TOKEN=$GH_TOKEN_PROVISIONER gh issue list` asks for
+# `gh auth login`, exit 4); the line now reads the token per call. The co-pypi
+# paragraph's last sentence (reinstall if `import processor` fails) moved
+# verbatim to docs/SKILLS.md § Worktrees; --claims finds every atom.
+# @run base=c1a211188576 file=AGENTS.md
+disproven :: Never edit sibling repos (`cannobserv`, `broker`, `watcher`, `replicator`, `archiver`, `observo`, …) from here. Identify the gap, draft the issue or comment, get explicit approval **for each post**, then post it. Read access to siblings: `GH_TOKEN=$GH_TOKEN_<REPO> gh …`.
+tighten :: **The co-pypi index.** `co-core`, `co-core-aio`, `co-core-sync` resolve only from the explicit `co-pypi` Artifact Registry index
+# @run end

@@ -36,6 +36,9 @@ DOCTOR_HINT = "dangling: run `bash .skills/doctor.sh`"
 # 43-char key, so it matches a live URL and not the keyless view URL. Character
 # classes cannot match their own text.
 CHANNEL_URL = re.compile(r"/c/[A-Za-z0-9_-]{22}#[A-Za-z0-9_-]{43}")
+# #193's retired idiom: GH_TOKEN set from an expanded GH_TOKEN_<REPO>, quoted or braced.
+# Never quote it literally here: this file is one the test reads.
+SIBLING_TOKEN = re.compile(r"GH_TOKEN=\"?\$\{?GH_TOKEN_")
 
 
 def _names(directory: Path) -> list[str]:
@@ -150,13 +153,8 @@ def test_the_refresh_registration_hands_its_hook_no_token(tmp_path: Path) -> Non
     assert (project / "seen").read_text() == "unset"
 
 
-def test_doctor_is_a_committed_copy() -> None:
-    doctor = ROOT / ".skills" / "doctor.sh"
-    assert doctor.is_file() and not doctor.is_symlink()
-
-
-def test_no_mayfly_channel_url_is_committable() -> None:
-    """A channel URL is read, write and delete access; it never reaches a durable store."""
+def _committable_files() -> list[Path]:
+    """Tracked and unignored untracked files, regular files only (no links, no gitlinks)."""
     listed = subprocess.run(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         cwd=ROOT,
@@ -165,12 +163,39 @@ def test_no_mayfly_channel_url_is_committable() -> None:
         check=True,
     ).stdout.split("\0")
     files = [ROOT / f for f in listed if f]
+    return [f for f in files if f.is_file() and not f.is_symlink()]
+
+
+def test_doctor_is_a_committed_copy() -> None:
+    doctor = ROOT / ".skills" / "doctor.sh"
+    assert doctor.is_file() and not doctor.is_symlink()
+
+
+def test_no_mayfly_channel_url_is_committable() -> None:
+    """A channel URL is read, write and delete access; it never reaches a durable store."""
     leaks = [
         str(f.relative_to(ROOT))
-        for f in files
-        if f.is_file() and not f.is_symlink() and CHANNEL_URL.search(f.read_text(errors="ignore"))
+        for f in _committable_files()
+        if CHANNEL_URL.search(f.read_text(errors="ignore"))
     ]
     assert not leaks, leaks
+
+
+def test_nothing_expands_a_sibling_token_variable() -> None:
+    """#193: no session exports ``GH_TOKEN_<REPO>``, so expanding one runs ``gh`` bare.
+
+    ``gh`` then asks for ``gh auth login``. A sibling token is read per call, as data:
+    ``env-value.sh GH_TOKEN_<REPO>`` (AGENTS.md § Cross-repo Policy). The warrant files
+    quote the retired idiom as the line they judged; every other file is scanned,
+    code as well as docs, since a script expanding it is as broken as a doc.
+    """
+    quoted = {ROOT / ".skills" / "context-loss-ok", ROOT / ".skills" / "context-claims-ok"}
+    hits = [
+        str(f.relative_to(ROOT))
+        for f in _committable_files()
+        if f not in quoted and SIBLING_TOKEN.search(f.read_text(errors="ignore"))
+    ]
+    assert not hits, hits
 
 
 def test_skills_md_inventory_matches_the_links() -> None:
