@@ -177,6 +177,21 @@ def test_the_host_reports_daily_to_the_inventory_service() -> None:
     )
 
 
+def test_the_patch_due_check_reuses_co_processor_patching() -> None:
+    """The skill's hourly patch-due check (#199, gregoryfoster/skills#625) checks in to
+    the monitor #113's check used, ``co-processor-patching``, on CannObserv/status#95.
+    The key file is the skill's default: a root-owned copy of the tenant's key, which
+    the owner installs and nothing here reads. The URL is the skill's default co-status
+    base."""
+    due = _resolved()["patch_due"]
+    assert due is not None, "the knob has no patch-due line"
+    assert (due["monitor"], due["key_file"], due["url"]) == (
+        "01M6RKA237BX5MMWH0CM4V599E",
+        "/etc/patching-hosts/status-checkin.key",
+        "http://status:9000/api/v1/monitors",
+    )
+
+
 def test_no_quiet_range_is_declared() -> None:
     """processor-drift.timer's ticks drift (OnUnitActiveSec=1h), so no fixed range
     fits them; liveness runs inside the service."""
