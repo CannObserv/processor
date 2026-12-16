@@ -57,14 +57,12 @@ REQUEST_TIMEOUT_SECONDS = 10.0
 #: cut short, and what was cut could be anything.
 COMPARE_FILES_LIMIT = 300
 
-#: What a release runs: the package, the units, the deploy, the dependencies, the knob.
+#: What a release runs: the package, the units, the deploy, the dependencies.
 #: AGENTS.md's rule for when a merge needs ``scripts/deploy.sh``, defined here
-#: once. Everything else (docs, tests, CI, skills, the other scripts) never runs.
+#: once. Everything else (docs, tests, CI, skills, the knobs, the other scripts)
+#: never runs. ``.skills/patching-hosts`` left with #113's check (#199).
 RUNTIME_DIRS = ("src/", "deploy/")
-#: ``.skills/patching-hosts``: the patching check reads the release's knob (#113).
-RUNTIME_FILES = frozenset(
-    {"scripts/deploy.sh", "pyproject.toml", "uv.lock", ".skills/patching-hosts"}
-)
+RUNTIME_FILES = frozenset({"scripts/deploy.sh", "pyproject.toml", "uv.lock"})
 
 UNSTAMPED = "dev"
 
@@ -266,12 +264,11 @@ def _first_counting(get: Get, live: str, found: list[Push], now: datetime) -> Pu
     return found[min(WALK_LIMIT, len(found) - 1)]
 
 
-def github(api: str | None = None, *, expect: type = Mapping) -> Get:
+def github(api: str | None = None) -> Get:
     """A ``get`` for :func:`assess`: GitHub's REST API, no call started past one deadline.
 
-    Raises :class:`GitHubSilent` for anything but a JSON object (*expect* ``list``: a
-    JSON array, as :mod:`processor.patching` reads): a refusal (with GitHub's message),
-    an error page, a timeout, an empty or wrong-shaped 200.
+    Raises :class:`GitHubSilent` for anything but a JSON object: a refusal (with
+    GitHub's message), an error page, a timeout, an empty or wrong-shaped 200.
     """
     base = (api or GITHUB_API).rstrip("/")
     deadline = time.monotonic() + CHECK_TIMEOUT_SECONDS
@@ -299,9 +296,8 @@ def github(api: str | None = None, *, expect: type = Mapping) -> Get:
             answer = response.json()
         except ValueError:
             answer = None
-        if not isinstance(answer, expect):
-            shape = "array" if expect is list else "object"
-            raise GitHubSilent(f"{response.status_code}, not a JSON {shape}")
+        if not isinstance(answer, Mapping):
+            raise GitHubSilent(f"{response.status_code}, not a JSON object")
         return answer
 
     return get

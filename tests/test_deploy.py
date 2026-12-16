@@ -619,24 +619,6 @@ class TestEveryUnit:
         assert not [c for c in calls if "processor-drift.service" in c]
         assert "processor-drift.timer (new)" in w.log("logger")
 
-    def test_a_dormant_timer_is_installed_but_never_enabled(self, w: Env) -> None:
-        """``processor-patching.timer`` is off since #168 (the operator records its
-        runs), but kept: on a rebuilt host, a deploy that enabled every new timer would
-        start it again, and its ``alert`` check-ins page whatever Status's pause says."""
-        for name in ("processor-patching.service", "processor-patching.timer"):
-            (w.checkout / "deploy" / name).write_text((REPO / "deploy" / name).read_text())
-        w.commit("the patch-due check")
-        result = w.deploy()
-        assert result.returncode == 0, result.stderr
-        assert w.installed("processor-patching.timer").is_file()
-        calls = w.log("systemctl").splitlines()
-        assert "enable --now processor-drift.timer" in calls
-        assert not [c for c in calls if "processor-patching" in c]
-        assert (
-            "processor-patching.timer is dormant: installed, not enabled (docs/PATCHING.md)"
-            in result.stderr
-        )
-
     def test_one_daemon_reload_for_every_unit(self, w: Env) -> None:
         assert w.deploy().returncode == 0
         assert w.log("systemctl").splitlines().count("daemon-reload") == 1
@@ -1196,21 +1178,6 @@ class TestAnInterruptedDeploy:
             f"interrupted after the verify, enabling new timers; live is on {build}, verified."
             " A timer it installed may not be enabled, and no deploy will enable it:"
             " sudo systemctl enable --now processor-drift.timer"
-        )
-        assert line in result.stderr
-        assert line in w.log("logger")
-
-    def test_while_enabling_a_new_timer_it_never_names_a_dormant_one(self, w: Env) -> None:
-        """CR 1 (#168): the enable left to do never turns the patch-due check on."""
-        for name in ("processor-patching.service", "processor-patching.timer"):
-            (w.checkout / "deploy" / name).write_text((REPO / "deploy" / name).read_text())
-        build = w.commit("the patch-due check")
-        result = w.deploy(STUB_SIGNAL="TERM", STUB_SIGNAL_AT_ENABLE="1")
-        assert result.returncode == 0, result.stderr
-        line = (
-            f"interrupted after the verify, enabling new timers; live is on {build}, verified."
-            " A timer it installed may not be enabled, and no deploy will enable it:"
-            " sudo systemctl enable --now processor-drift.timer\n"
         )
         assert line in result.stderr
         assert line in w.log("logger")

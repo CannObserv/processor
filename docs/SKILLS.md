@@ -36,7 +36,7 @@ Two artifacts, and only the second makes it run: the `.claude/hooks/skills-submo
 | Remove both | `bash skills/managing-skills/scripts/install-refresh.sh --uninstall` |
 | Refresh by hand | on a branch in a worktree, landed as a PR (`merge_mode pr`): `git submodule update --init --remote --merge -- skills-vendor/` (`--init` is load-bearing: without it an unregistered submodule is skipped with exit 0) |
 | Hold one submodule | a `<submodule-path> <commit-ish>` line in `.skills/skills-pin`; never suspend the hook |
-| After a bump merges | in this checkout, `git submodule update -- skills-vendor/gregoryfoster-skills`: the pull leaves it behind, and root's daily report and `gh-env.sh`'s per-call reader run this copy (a link the bump adds dangles until then: no `GH_TOKEN`). Then the install's `--check` ([PATCHING.md § The daily report](PATCHING.md#the-daily-report)) |
+| After a bump merges | in this checkout, `git submodule update -- skills-vendor/gregoryfoster-skills`: the pull leaves it behind, and root's daily report and hourly patch-due check and `gh-env.sh`'s per-call reader run this copy (a link the bump adds dangles until then: no `GH_TOKEN`). Then each install's `--check` ([PATCHING.md § The daily report](PATCHING.md#the-daily-report), [§ The patch-due check](PATCHING.md#the-patch-due-check)) |
 
 The first session in a fresh clone or worktree fails each vendored hook with exit 127 (hooks run in parallel; nothing inits the submodule first). `bash .skills/doctor.sh` once fixes it.
 

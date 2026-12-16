@@ -272,6 +272,15 @@ def test_a_store_preflight_failure_exits_1_inside_the_units_restart_budget(
     assert float(unit["RestartSec"]) * 5 > 10
 
 
+def test_patching_is_no_command(capsys) -> None:
+    """#113's check retired onto patching-hosts' shared patch-due check (#199): the
+    skill's unit runs it, as root, from the main checkout, so no release carries one."""
+    with pytest.raises(SystemExit) as exc:
+        main(["patching"])
+    assert exc.value.code == 2
+    assert "invalid choice: 'patching'" in capsys.readouterr().err
+
+
 def test_dlq_list_count_must_be_positive(capsys) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["dlq", "list", "--count", "0"])

@@ -1,6 +1,6 @@
 # Monitoring
 
-What checks in to Status, and the host's resources: the drift check, liveness, the disk GC and its headroom sensor, memory. Day-to-day commands: [DEPLOYMENT.md](DEPLOYMENT.md#operate).
+What checks in to Status, and the host's resources: the drift check, liveness, the disk GC and its headroom sensor, memory. The patch-due check is patching's: [PATCHING.md](PATCHING.md#the-patch-due-check). Day-to-day commands: [DEPLOYMENT.md](DEPLOYMENT.md#operate).
 
 ## At a glance
 
@@ -122,7 +122,7 @@ Provisioner's disk GC and headroom sensor (provisioner#61), **VERSION 5** (#158;
 |---|---|
 | The GC, its units, the journald cap | `/usr/local/lib/cannobserv/disk-gc/` (`VERSION`, `MANIFEST`); `/usr/local/lib/systemd/system/cannobserv-disk-{gc,headroom}.{service,timer}`; `/usr/local/lib/systemd/journald.conf.d/zz-cannobserv-journal.conf` (`SystemMaxUse=512M`; the journal was 87M on 2026-10-27) |
 | Config | [deploy/disk-gc/disk-gc.conf](../deploy/disk-gc/disk-gc.conf) → `/etc/cannobserv/disk-gc/disk-gc.conf` (root, 0644). Installed by hand; `scripts/deploy.sh` compares the two |
-| Key | `/etc/cannobserv/disk-gc/checkin.key` (root, 0600): a copy of the tenant's `/etc/processor/status-checkin.key`. **Rotating the tenant key means updating both** |
+| Key | `/etc/cannobserv/disk-gc/checkin.key` (root, 0600): a copy of the tenant's `/etc/processor/status-checkin.key`, as patching-hosts' is (PROVISIONING.md § `/etc/processor/`). **Rotating the tenant key means updating every copy** |
 | State | `/var/lib/cannobserv-disk-gc/`: the GC's `state.json`, and the sensor's hold in `sensor.json` |
 | Timers | `cannobserv-disk-gc.timer`: daily at 05:15 UTC, plus up to 30 min, with no catch-up at boot. `cannobserv-disk-headroom.timer`: every 10 min |
 | Monitor | `co-processor-disk-headroom` (`01M5ZQBHEX06T5D50Q96QYKCR6`, CannObserv/status#69), tenant `co-processor`: 600 / 1800 / renotify 3600. Its faults are `low-headroom`, `gc-failed`, `gc-stale` (72 h), `unreadable` and `test` |
