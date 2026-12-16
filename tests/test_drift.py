@@ -98,7 +98,6 @@ class TestCounts:
             "scripts/deploy.sh",
             "pyproject.toml",
             "uv.lock",
-            ".skills/patching-hosts",
         ],
     )
     def test_what_runs_counts(self, path):
@@ -106,7 +105,8 @@ class TestCounts:
 
     def test_the_docs_name_every_runtime_path(self):
         """AGENTS.md's deploy rule and DEPLOYMENT.md § Deploy a change say the list;
-        it is defined here once, so a path added here and not there fails."""
+        it is defined here once, so a path added or dropped here and not there fails
+        (#199: dropping ``.skills/patching-hosts`` left both naming it)."""
         root = Path(__file__).resolve().parent.parent
         rule = re.search(
             r"deploy only if the merge touched (.+?) \(", (root / "AGENTS.md").read_text()
@@ -116,9 +116,9 @@ class TestCounts:
             (root / "docs" / "DEPLOYMENT.md").read_text(),
         )
         assert rule and deploy
-        for path in (*drift.RUNTIME_DIRS, *drift.RUNTIME_FILES):
-            assert f"`{path}`" in rule[1], path
-            assert f"`{path}`" in deploy[1], path
+        runtime = {*drift.RUNTIME_DIRS, *drift.RUNTIME_FILES}
+        for named in (rule[1], deploy[1]):
+            assert set(re.findall(r"`([^`]+)`", named)) == runtime, named
 
     @pytest.mark.parametrize(
         "path",
@@ -133,6 +133,8 @@ class TestCounts:
             "skills/brainstorming",
             "skills-vendor/obra-superpowers",
             ".skills/doctor.sh",
+            # #199: the report and the patch-due check read the main checkout's.
+            ".skills/patching-hosts",
             "scripts/smoke_scratch_bus.py",
             "scripts/gen_parity_goldens.py",
             ".gitmodules",
