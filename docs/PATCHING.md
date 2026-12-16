@@ -1,12 +1,12 @@
 # Patching
 
-Keeping `co-processor`'s packages current: the posture, the cohort operator's weekly run and the attended fallback, the patch-due check (off), the daily report, and Node.js from NodeSource (agent tooling only). Deploying and operating: [DEPLOYMENT.md](DEPLOYMENT.md).
+Keeping `co-processor`'s packages current: the posture, the cohort operator's weekly run and the attended fallback, the patch-due check, the daily report, and Node.js from NodeSource (agent tooling only). Deploying and operating: [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## At a glance
 
 | Thing | Value |
 |---|---|
-| Patching | `scheduled` (knob `.skills/patching-hosts`, #168): one run a week takes everything, `Tue 14:00–23:59` UTC, by the cohort operator over Tailscale SSH on a plan the owner approves; an attended run here is the fallback. The apt timers are masked. Never a bare `apt-get upgrade`. [§ below](#patching) (#77, #113). A daily report to the inventory service ([§ The daily report](#the-daily-report)) |
+| Patching | `scheduled` (knob `.skills/patching-hosts`, #168): one run a week takes everything, `Tue 14:00–23:59` UTC, by the cohort operator over Tailscale SSH on a plan the owner approves; an attended run here is the fallback. The apt timers are masked. Never a bare `apt-get upgrade`. [§ below](#patching) (#77, #113). A daily report to the inventory service ([§ The daily report](#the-daily-report)), and an hourly patch-due check to Status ([§ The patch-due check](#the-patch-due-check)) |
 | Node.js | 24 LTS from NodeSource apt, agent tooling only (mayfly, SocratiCode): `deploy/nodesource.sh install\|check`, [§ below](#nodejs-agent-tooling-only) |
 
 ## Patching
@@ -16,7 +16,7 @@ Posture **`scheduled`** since #168 (operator, 2026-12-03; `automatic` from #113,
 - **The cohort operator runs it,** in **`Tue 14:00–23:59` UTC**. It launches at 12:00Z, reads the knob from `main`'s HEAD, plans the host only on a reading under 36 h old ([§ The daily report](#the-daily-report)), and runs the skill's steps over Tailscale SSH as `exedev` ([NETWORK.md § Tailscale SSH](NETWORK.md#tailscale-ssh)), each held to a plan the owner approves on exe.dev. It takes `-security`, `-updates` and the followed origins (`--lane maintenance`), the held steps, and any reboot or restart due. A `-security` fix waits up to 7 days (owner, 2026-12-03). The window is clear of the broker's (`Mon 23:00–05:00`, CannObserv/broker#67): both VMs hold the bus link, so the hosts never patch at once.
 - **The fallback is an attended run** in this repo's session, the steps below, inside the window: when the operator doesn't plan the host, or its record says it stopped. A failed first contact is known by about 14:05Z.
 
-**Nothing patches between runs.** The apt timers are masked and `APT::Periodic::Enable` reads the image's `0` (`docker-disable-periodic-update`); `tests/test_apt_scheduled.py` holds both on the node. **Never a bare `apt-get upgrade`:** it takes every origin. The skill's [run.md](../skills/patching-hosts/references/run.md) is the procedure; this section is what is particular to this host. **Back to `automatic`:** #113's three files, their test and their install are as they stood in `11ca178^`, the parent of #168's removal. Restore them, keep both timers' ranges clear of every window (`apply.sh` refuses a step that meets `apt-daily-upgrade.timer`'s), unmask and enable the timers, and set the knob.
+**Nothing patches between runs.** The apt timers are masked and `APT::Periodic::Enable` reads the image's `0` (`docker-disable-periodic-update`); `tests/test_apt_scheduled.py` holds both on the node. **Never a bare `apt-get upgrade`:** it takes every origin. The skill's [run.md](../skills/patching-hosts/references/run.md) is the procedure; this section is what is particular to this host. **Back to `automatic`:** #113's three files, their test and their install are as they stood in `11ca178^`, the parent of #168's removal. Restore them, keep both timers' ranges clear of every window (`apply.sh` refuses a step that meets `apt-daily-upgrade.timer`'s), unmask and enable the timers, set the knob, and remove the patch-due check (§ below): it is for a `scheduled` host, and alerts `knob` under any other posture.
 
 | Knob line | Why |
 |---|---|
@@ -27,6 +27,7 @@ Posture **`scheduled`** since #168 (operator, 2026-12-03; `automatic` from #113,
 | `origin deb.nodesource.com follow` | Node, agent tooling ([§ Patching Node](#patching-node)) |
 | `origin pkgs.tailscale.com follow`, `hold tailscale tailscale` | Its postinst restarts tailscaled, the only path to the broker and the operator's, so it is a held step approved on its own. The operator's step survives the restart ([NETWORK.md § Tailscale SSH](NETWORK.md#tailscale-ssh)) |
 | `report co-processor …` | The daily reading the operator plans on ([§ The daily report](#the-daily-report)) |
+| `patch-due 01M6RKA237BX5MMWH0CM4V599E` | A missed window pages ([§ The patch-due check](#the-patch-due-check)) |
 | `owner /srv/processor/live self` | The release has no git origin; its `uv.lock` is this repo's ([§ The lock audit](DEPENDENCIES.md#the-lock-audit)) |
 | no `datastore` | The scratch `valkey-server` (Valkey 7.2 since #54) holds test data only. It stays the skill's default `redis` held step, which takes `valkey-server` and `valkey-tools`, because its postinst restarts it |
 | no `quiet` | `processor-drift.timer` ticks drift (`OnUnitActiveSec=1h`), and liveness runs inside the service |
@@ -77,33 +78,43 @@ uv run pytest tests/test_needrestart.py tests/test_tailscaled.py tests/test_apt_
 
 ### The patch-due check
 
-**Off since #168.** The operator records each run as an issue, which this check doesn't read, so it would read `due`, then `missed`, every week: alerts, which page whatever Status's flag says. So `processor-patching.timer` is disabled, and in `deploy.sh`'s `DORMANT_TIMERS`, which a deploy installs and never enables, even on a rebuilt host; Status's `co-processor-patching` is paused (`enabled: false`, status#162). The code and both units stay. **The way back:** `patching.py` reads the operator's record issue, Status re-enables the monitor, then `sudo systemctl enable --now processor-patching.timer`.
-
-`processor patching`, hourly on the hour from `processor-patching.timer` (#113), asked for the attended run, since nothing else did (the 2026-11-03 window passed unnoticed). It checks in to Status's `co-processor-patching` (tenant `co-processor`, the drift check's key and `LoadCredential=`):
+**patching-hosts' own** (#199, gregoryfoster/skills#625; the skill's [due.md](../skills/patching-hosts/references/due.md) is the procedure). `patching-hosts-due.service`, hourly at `:00:30` as root, reads the cadence from the host's own run history (`probe.sh --cadence-only`: the knob, the `/var/backups/patching-hosts-*` run directories and the markers; no apt), so a run counts whoever ran it, the operator included. It checks in to Status's `co-processor-patching` (`01M6RKA237BX5MMWH0CM4V599E`, tenant `co-processor`, status#95; interval 3600, grace 5400, renotify 86400) and never starts a run. It replaced `processor patching` (#113), which counted only a record comment the operator doesn't post, and was off from #168.
 
 | Kind | Status | When |
 |---|---|---|
-| `ok` | ok | a record has been posted since the window last opened |
-| `due` | alert | the window is open and no record yet: **the request for the run**, within a minute of the opening |
-| `missed` | alert | the window closed with no record, until it next opens. A new fault, so it reports at once |
-| `knob` | alert | the window can't be read from the release's knob |
-| `test` | alert | `processor patching --test-alert`, by hand |
-| — | none | GitHub didn't answer: silence, which the monitor's grace turns into `missing`, never a false `ok` |
+| `ok` | ok | within the weekly cadence; a quiet week; or a freeze the owner declared (`exception cadence:overdue`) |
+| `due` | ok | the window is open with no run in it yet: no alert, by the operator's call (skills#625) |
+| `missed` | alert | the window closed with no run since, and something is owed |
+| `no-run` | alert | no run on record at all, and something is owed |
+| `unreadable` | alert | a reading failed or couldn't be taken; the next hour reads again |
+| `knob` | alert | the posture isn't `scheduled`, or no weekday window says when a run is due |
+| `test` | alert | `--test-alert`, by hand |
 
-- **The window** is the release's own `.skills/patching-hosts`, its weekday `window` lines. `read-knob.sh` isn't in a release (a `git archive` leaves the submodule empty), so `src/processor/patching.py` parses them, and `tests/test_patching.py` holds the parse equal to the skill's reader. A dated line is a one-off and opens no due period. A `[host` section is unread (`knob`). The knob is a `RUNTIME_FILES` path: a change to it is a deploy, or the drift check alerts.
-- **The record** is an issue comment anywhere in this repo whose first line is `## Patch run record: co-processor`, from an `OWNER` or `MEMBER` (the repo is public: anyone else's comment never counts), created at or after the opening. **The read is anonymous, so a member counts only while their CannObserv membership is public:** a private member reads as `CONTRIBUTOR` (measured 2026-11-06 for user id 14647, before the operator made theirs public). A recorder whose membership goes private turns every week `missed`: a false alert, never a false `ok`. Check with `curl -s -o /dev/null -w '%{http_code}' https://api.github.com/orgs/CannObserv/public_members/<login>` (204: public). One unauthenticated request an hour, newest first; past 300 comments since the opening it can't say, and is silent.
-- **What it doesn't report:** a restart or reboot due. The service user can't read `processor`'s maps (it's undumpable) or run needrestart, so the weekly run's step 6 picks that up.
-
-Read a run with `journalctl -u processor-patching -n 3 -o cat`: one `patching check` record, its `kind`, `window`, `record` and `checkin` (Status's 202). A deliberate alert (`kind: test`, fault `test`, asking GitHub nothing) proves the channels, as the drift check's does ([§ The drift check](MONITORING.md#the-drift-check)):
+- **A closed window with nothing on record** takes one full reading (the lists refreshed into a temp dir, about 12 s). A quiet week writes the report's quiet marker and reads `ok`; anything owed reads `missed` from Wed 00:00:30Z. Each window is read once (`/var/lib/patching-hosts-due/settled`).
+- **The knob line** is `patch-due 01M6RKA237BX5MMWH0CM4V599E`: the key file and the URL are the skill's defaults.
+- **The key** is `/etc/patching-hosts/status-checkin.key`, root's, `0600`: a copy of the tenant's `/etc/processor/status-checkin.key` ([PROVISIONING.md § `/etc/processor/`](PROVISIONING.md#etcprocessor)), installed by the owner. The unit loads it by `LoadCredential=`; nothing here reads it, and `install-due.sh` prints `key_file_ok`.
+- **The units** are `install-due.sh`'s, not `deploy/`'s, and § The daily report's rules hold for them: install from `/home/exedev/processor` with absolute paths, never from a worktree; root runs the main checkout's skill; after a skills bump, `git submodule update`, then the install with `--check`. A knob edit reaches the next tick. Only the key path is pinned into the unit: changing it is a re-install.
+- **A disabled monitor still pages on an alert** (status#95: `enabled: false` stops only its `missing` sweep), so `--print` reads `ok` before the first check-in. An `ok` after an alert sends Status's own `cleared` notice.
 
 ```bash
-sudo systemd-run --quiet --pipe --wait --collect -p User=processor -p Group=processor \
-  -p LoadCredential=status-checkin-key:/etc/processor/status-checkin.key \
-  -p "$(systemctl show -p Environment processor-patching.service)" -p WorkingDirectory=/srv/processor/live \
-  /srv/processor/live/.venv/bin/processor patching --test-alert
+S=/home/exedev/processor/skills-vendor/gregoryfoster-skills/skills/patching-hosts/scripts
+K=/home/exedev/processor/.skills/patching-hosts
+sudo install -m 0600 -o root -g root /etc/processor/status-checkin.key /etc/patching-hosts/status-checkin.key   # once: file to file
+sudo bash $S/install-due.sh --host co-processor --config $K            # [--check]; key_file_ok: true
+sudo bash $S/patch-due.sh --host co-processor --config $K --print      # sends nothing
+sudo systemctl start patching-hosts-due.service                        # blocks; the journal: checked in ok (…): HTTP 202
+sudo systemctl enable --now patching-hosts-due.timer                   # once Status has enabled the monitor
 ```
 
-Status's side (status#95): `enabled: false` stops only its `missing` sweep, never an alert, so a check-in's `alert` pages whatever the flag. An `ok` after an alert sends Status's own `cleared` notice, so the proof is two messages: *co-processor patching: test (…)*, then *cleared* at the next hourly `ok`.
+The rehearsal is a real page, cleared by the next hourly `ok`: `checked in alert (test): HTTP 202`, then the notices.
+
+```bash
+sudo systemd-run --wait --collect --pipe -u patching-hosts-due-rehearsal \
+  -p LoadCredential=status-checkin-key:/etc/patching-hosts/status-checkin.key \
+  /bin/bash $S/patch-due.sh --host co-processor --config $K --test-alert
+```
+
+Read a run with `journalctl -u patching-hosts-due.service -n 5 -o cat`. Without root, `--print` reads the same cadence (the run directories' names are world-readable), but it escalates through the probe as the run's probes do: put a `sudo` that exits 1 first on `PATH` (§ Patching). **To remove it:** `disable --now` the timer, remove both unit files, `daemon-reload`, and drop the knob line.
 
 ### The daily report
 
@@ -113,7 +124,7 @@ The operator plans a host only on an inventory reading under 36 h old (#168). Th
 - **The key** is root's, `0600`, installed by the owner. Nothing here creates, reads or prints it: `sudo test -s /etc/patching-hosts/inventory-key` is the one check.
 - **Root runs the main checkout's skill daily.** `ExecStart=` pins the real path of the `report.sh` that ran the install, and `--config` the knob. So install from `/home/exedev/processor`, with absolute paths, never from a worktree. `exedev` has sudo already, so this adds no privilege. But an edit to `skills-vendor/` in that checkout becomes code that root runs.
 - **A skills bump reaches root only through the submodule.** `submodule.recurse` is unset, so the pull leaves `skills-vendor/` on the old commit. After a bump: `git submodule update -- skills-vendor/gregoryfoster-skills`, then the install with `--check`. That writes nothing and exits 1 when a unit would change (its template, the key path, or the paths it pins): re-run the install. Its 0 says nothing about `report.sh`'s bytes, only its path.
-- **Two copies of the knob.** The reporter reads the main checkout's, which moves at the merge; the patch-due check and drift read the release's, at the deploy.
+- **One copy of the knob.** The reporter and the patch-due check read the main checkout's, which moves at the merge. No release reads it (#199), so a knob change needs no deploy.
 
 ```bash
 S=/home/exedev/processor/skills-vendor/gregoryfoster-skills/skills/patching-hosts/scripts
