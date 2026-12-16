@@ -1,7 +1,7 @@
 ---
 title: Retire processor patching onto patching-hosts' shared patch-due check (#199)
 date: 2026-12-16
-status: draft. Brief: #199's body, its pre-flight (comment 7774895649) and the review's corrections (comment 7776222645)
+status: approved by the owner 2026-12-16 (RUNTIME_FILES dropped, renotify 86400 kept; key at the skill's default path, revised below). Brief: #199's body, its pre-flight (comment 7774895649), the review's corrections (comments 7776222645, 7776585425)
 ---
 
 # The shared patch-due check
@@ -14,8 +14,9 @@ Nothing notices a missed Tuesday window. `processor patching` (#113) has been of
 
 One PR, `199-patch-due`, then the host steps in due.md's order, each approved in this thread.
 
-- **The knob gets the line** `patch-due 01M6RKA237BX5MMWH0CM4V599E /etc/processor/status-checkin.key`. It goes in a new `# --- the patch-due check` block after `report`. The URL is left to default (`http://status:9000/api/v1/monitors`, measured by `read-knob.sh`).
-  - The monitor is reused, with no new key and no `sudoedit`.
+- **The knob gets the line** `patch-due 01M6RKA237BX5MMWH0CM4V599E`. It goes in a new `# --- the patch-due check` block after `report`. The key file and the URL are left to default: `/etc/patching-hosts/status-checkin.key` and `http://status:9000/api/v1/monitors`, as measured by `read-knob.sh`.
+  - The monitor is reused.
+  - **The key is a copy** of the tenant's `/etc/processor/status-checkin.key`, at the skill's default path (owner, 2026-12-16). The disk GC's `/etc/cannobserv/disk-gc/checkin.key` is a copy too. Rotating the tenant key means updating all three copies, and PROVISIONING.md says so.
   - The monitor's templates already fit: the shared check sends `kind`, `host`, `last_run`, `window` and `body`. It has no fault list to change.
 - **The PR retires `processor patching`:**
   - **Code:** `src/processor/patching.py`; `PatchingSettings`; the CLI's `patching` command and `_patching`; `drift.github`'s `expect=`, which #113 added for patching alone; `_check_in`'s `patching.Verdict`.
@@ -25,7 +26,7 @@ One PR, `199-patch-due`, then the host steps in due.md's order, each approved in
 - **Docs:**
   - **`docs/PATCHING.md` § The patch-due check is rewritten** for the shared check:
     - the kinds, linking due.md;
-    - the monitor and the key;
+    - the monitor and the key (a copy at the default path);
     - the units, installed from the main checkout as § The daily report's are;
     - the rehearsal, with our key path;
     - what a skills bump or knob change needs;
@@ -53,7 +54,7 @@ One PR, `199-patch-due`, then the host steps in due.md's order, each approved in
 
 **PR (worktree `.worktrees/199-patch-due`):**
 
-1. **Red, the knob:** `test_patching_knob.py` asserts that `read-knob.sh` reads `patch_due` as this monitor and `/etc/processor/status-checkin.key`, with `findings: []`. Green: the knob line, plus the rewritten *No quiet line* comment.
+1. **Red, the knob:** `test_patching_knob.py` asserts that `read-knob.sh` reads `patch_due` as this monitor and the default key `/etc/patching-hosts/status-checkin.key`, with `findings: []`. Green: the knob line, plus the rewritten *No quiet line* comment.
 2. **Red, runtime paths** (if dropped): `.skills/patching-hosts` moves to `test_drift`'s does-not-count cases, and the converse doc test is added. Green: `drift.py`, AGENTS.md's deploy rule, `DEPLOYMENT.md:56`.
 3. **Red, the retirement:**
    - `test_units`'s installed-unit set excludes `processor-patching.*`;
@@ -65,18 +66,19 @@ One PR, `199-patch-due`, then the host steps in due.md's order, each approved in
 5. **Gate:**
    - `uv run pytest` (full suite, containment `required`), ruff, `scripts/shellcheck.sh`;
    - a `--root` fixture install with the PR's knob;
-   - a non-root `--print`.
+   - a non-root `--print`, with a `sudo` that exits 1 first on `PATH`, and checked with `journalctl -t sudo`.
 6. **Code review** (`reviewing-code-python-fastapi`): fix or record each finding; skipped checks go under **Known limits:**; name the final SHA. **Pause for your go to ship.**
 
 **Host, after the merge, each sudo step approved here, in due.md step 6's order:**
 
 7. **Pull and deploy:** `git pull --ff-only` in `~/processor` and `git submodule update` (a no-op: same skills). Then `scripts/deploy.sh`, since `src/` changed. Its note names the two old units as not in the release.
-8. **Install:** `sudo bash $S/install-due.sh --host co-processor --config /home/exedev/processor/.skills/patching-hosts`, where `$S` is the main checkout's `skills-vendor/…/patching-hosts/scripts`, run from `/home/exedev/processor`. Expect `key_file_ok: true` and `timer_enabled: "disabled"`.
+8. **Key:** `sudo install -m 0600 -o root -g root /etc/processor/status-checkin.key /etc/patching-hosts/status-checkin.key`. It copies file to file, so the key never appears in argv or the terminal.
+   **Install:** `sudo bash $S/install-due.sh --host co-processor --config /home/exedev/processor/.skills/patching-hosts`, where `$S` is the main checkout's `skills-vendor/…/patching-hosts/scripts`, run from `/home/exedev/processor`. Expect `key_file_ok: true` and `timer_enabled: "disabled"`.
 9. **Read:** `sudo bash $S/patch-due.sh --host co-processor --config … --print` → `ok` (if it reads `missed`, the run comes first).
 10. **Start:** `sudo systemctl start patching-hosts-due.service`, then read `checked in ok (ok): HTTP 202` in `journalctl -u patching-hosts-due.service -n 5`.
 11. **Status (your approval):** a comment on CannObserv/status#162 asking for `enabled: true`, drafted in this thread. Wait for Status's confirmation.
 12. **Timer:** `sudo systemctl enable --now patching-hosts-due.timer`. Read the next `:00:30` tick.
-13. **Rehearsal:** due.md step 7 with `LoadCredential=status-checkin-key:/etc/processor/status-checkin.key` and the absolute `--config`. Expect `checked in alert (test): HTTP 202`. You confirm the email and Slack notices; the next hourly `ok` clears it.
+13. **Rehearsal:** due.md step 7 as written, with the absolute `--config`. Expect `checked in alert (test): HTTP 202`. You confirm the email and Slack notices; the next hourly `ok` clears it.
 14. **Old units:** `sudo rm /etc/systemd/system/processor-patching.{service,timer}` and `sudo systemctl daemon-reload` (the timer is already disabled). Check that `systemctl list-unit-files 'processor-patching*'` is empty.
 15. **Record:** the host steps on #199. Tue 12-22: `due` from 14:00Z, then `ok` after the operator's run.
 
