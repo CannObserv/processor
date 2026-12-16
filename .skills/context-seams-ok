@@ -90,11 +90,8 @@ docs/PATCHING.md :: **Deploys don't wait for a window** (operator, 2026-10-26, #
 docs/PATCHING.md :: **The record** goes on the issue (`records CannObserv/processor`), per run.md §7, and ends with the next window's date. 
 docs/PATCHING.md :: In one commit, edit `node_<N>.x` in `deploy/apt/nodesource.sources`, `EXPECTED_MAJOR` in `tests/test_nodesource.py`, thi
 docs/DEPLOYMENT.md :: The rest of the runbook, by topic (#126): [PROVISIONING.md](PROVISIONING.md) (prerequisites, `/etc/processor/` and `proc
-docs/DEPLOYMENT.md :: A merge that changes nothing under `src/`, `deploy/`, `scripts/deploy.sh`, `pyproject.toml`, `uv.lock` or `.skills/patch
 docs/PROVISIONING.md :: - `processor-patching.service`, since #113, which reads no `.env` either (PATCHING.md § The patch-due check).
 .socraticodecontextartifacts.json :: "description": "Keeping co-processor patched: the automatic posture and its two lanes, the weekly attended run, the patc
-src/processor/__main__.py :: — the drift check; ``processor patching`` — the patch-due check."""
-src/processor/patching.py :: """Has this week's attended patch run been recorded? The patch-due check (#113).
 tests/test_nodesource.py :: it. Moving the major line is a deliberate act: edit ``EXPECTED_MAJOR`` here in the same
 tests/test_patching_knob.py :: for heading in ("## Patching", "### Patching Node"):
 
