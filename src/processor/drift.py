@@ -57,14 +57,12 @@ REQUEST_TIMEOUT_SECONDS = 10.0
 #: cut short, and what was cut could be anything.
 COMPARE_FILES_LIMIT = 300
 
-#: What a release runs: the package, the units, the deploy, the dependencies, the knob.
+#: What a release runs: the package, the units, the deploy, the dependencies.
 #: AGENTS.md's rule for when a merge needs ``scripts/deploy.sh``, defined here
-#: once. Everything else (docs, tests, CI, skills, the other scripts) never runs.
+#: once. Everything else (docs, tests, CI, skills, the knobs, the other scripts)
+#: never runs. ``.skills/patching-hosts`` left with #113's check (#199).
 RUNTIME_DIRS = ("src/", "deploy/")
-#: ``.skills/patching-hosts``: the patching check reads the release's knob (#113).
-RUNTIME_FILES = frozenset(
-    {"scripts/deploy.sh", "pyproject.toml", "uv.lock", ".skills/patching-hosts"}
-)
+RUNTIME_FILES = frozenset({"scripts/deploy.sh", "pyproject.toml", "uv.lock"})
 
 UNSTAMPED = "dev"
 
