@@ -263,7 +263,6 @@ def test_the_language_read_finds_the_live_lock() -> None:
     assert set(dirs) == {
         "processor.service",
         "processor-drift.service",
-        "processor-patching.service",
     }
     assert set(dirs.values()) == {live}, dirs
     assert [path for path, _ in _named("owner")] == [live]
