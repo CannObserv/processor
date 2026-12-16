@@ -69,9 +69,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     configure_logging()
-    settings_of = {"drift": DriftSettings}
     try:
-        settings = settings_of.get(args.command, Settings)()
+        settings = DriftSettings() if args.command == "drift" else Settings()
     except ValidationError as exc:
         errors = exc.errors(include_url=False, include_input=False)
         logger.error("invalid settings", extra={"errors": errors})
