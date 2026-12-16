@@ -264,12 +264,11 @@ def _first_counting(get: Get, live: str, found: list[Push], now: datetime) -> Pu
     return found[min(WALK_LIMIT, len(found) - 1)]
 
 
-def github(api: str | None = None, *, expect: type = Mapping) -> Get:
+def github(api: str | None = None) -> Get:
     """A ``get`` for :func:`assess`: GitHub's REST API, no call started past one deadline.
 
-    Raises :class:`GitHubSilent` for anything but a JSON object (*expect* ``list``: a
-    JSON array, as :mod:`processor.patching` reads): a refusal (with GitHub's message),
-    an error page, a timeout, an empty or wrong-shaped 200.
+    Raises :class:`GitHubSilent` for anything but a JSON object: a refusal (with
+    GitHub's message), an error page, a timeout, an empty or wrong-shaped 200.
     """
     base = (api or GITHUB_API).rstrip("/")
     deadline = time.monotonic() + CHECK_TIMEOUT_SECONDS
@@ -297,9 +296,8 @@ def github(api: str | None = None, *, expect: type = Mapping) -> Get:
             answer = response.json()
         except ValueError:
             answer = None
-        if not isinstance(answer, expect):
-            shape = "array" if expect is list else "object"
-            raise GitHubSilent(f"{response.status_code}, not a JSON {shape}")
+        if not isinstance(answer, Mapping):
+            raise GitHubSilent(f"{response.status_code}, not a JSON object")
         return answer
 
     return get
