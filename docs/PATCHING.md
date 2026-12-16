@@ -83,7 +83,7 @@ uv run pytest tests/test_needrestart.py tests/test_tailscaled.py tests/test_apt_
 | Kind | Status | When |
 |---|---|---|
 | `ok` | ok | within the weekly cadence; a quiet week; or a freeze the owner declared (`exception cadence:overdue`) |
-| `due` | ok | the window is open with no run in it yet: no alert, by the operator's call (skills#625) |
+| `due` | ok | the window is open and a run is due in it: the last is more than a cadence period before it opened. No alert, by the operator's call (skills#625) |
 | `missed` | alert | the window closed with no run since, and something is owed |
 | `no-run` | alert | no run on record at all, and something is owed |
 | `unreadable` | alert | a reading failed or couldn't be taken; the next hour reads again |
