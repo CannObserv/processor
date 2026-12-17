@@ -267,7 +267,8 @@ def _assess(get: Get, live: str, now: datetime) -> Verdict:
     runs = get(RUNS_PATH)
     found = pushes(compare, runs)
     # One push is main's own, which first_look found to count.
-    since, clock = found[0], "measured" if len(found) == 1 else "within_grace"
+    since = found[0]
+    clock: Clock = "measured" if len(found) == 1 else "within_grace"
     if now - since.at > GRACE:
         since, clock = _first_counting(get, live, found, now)
     ci = tip_ci(runs, compare["commits"][-1]["sha"])
