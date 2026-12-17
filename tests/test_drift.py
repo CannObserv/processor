@@ -434,22 +434,6 @@ class TestAssess:
         ), "within the walk limit, the body is unchanged (#210)"
         assert verdict.clock == "measured"
 
-    @staticmethod
-    def _docs_pushes_then_code(github: FakeGitHub, third: timedelta) -> None:
-        """Pushes 4 and 3 days ago, docs only; a third *third* ago; main now."""
-        _route_compare(github, "main", compare(1, 2, 3, 4))
-        github.route(
-            RUNS_PATH,
-            runs(
-                run(1, NOW - timedelta(days=4)),
-                run(2, NOW - timedelta(days=3)),
-                run(3, NOW - third),
-                run(4, NOW),
-            ),
-        )
-        for n in (1, 2, 3):
-            _route_compare(github, sha(n), compare(n, files=["docs/a.md"]))
-
     def test_an_old_skip_ci_tip_on_new_code_is_not_late(self, github):
         """Code pushed 2 h ago under a [skip ci] commit written 3 days ago (CR 10)."""
         answer = compare(1, 2)
@@ -523,7 +507,8 @@ class TestAssess:
 
     def test_past_the_limit_recent_code_is_not_late(self, github, monkeypatch):
         monkeypatch.setattr(drift, "WALK_LIMIT", 2)
-        self._docs_pushes_then_code(github, timedelta(hours=1))
+        docs = [timedelta(days=4), timedelta(days=3), timedelta(hours=1)]
+        self._docs_pushes_then_main(github, docs, timedelta(0))
         verdict = assess(LIVE, now=NOW, get=github)
         assert verdict.kind == "ok"
         assert verdict.clock == "walk_limit", "bounded whatever the verdict"
