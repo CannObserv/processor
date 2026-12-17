@@ -101,7 +101,7 @@ A merge commit keeps the PR's head as a parent. Its tree is the head's plus what
 - every merge commit gets the push run above, which a ship's `wait-main` waits for before its pull;
 - a conflict (`DIRTY`) still blocks.
 
-Change the ruleset by API only, as an admin, never with the Settings checkbox (on broker, unticking it removed the whole `required_status_checks` rule): GET it, edit `rules`, `gh api -X PUT repos/CannObserv/processor/rulesets/29393633 --input <rules.json>`, then diff a GET before and after (#209). A Dependabot PR gets `@dependabot rebase` only on a conflict.
+Change the ruleset by API only, as an admin, never with the Settings checkbox (on broker, unticking it removed the whole `required_status_checks` rule): GET it, edit its `rules`, then `gh api -X PUT repos/CannObserv/processor/rulesets/29393633 --input <file>` with `{"rules": [...]}` alone as the body. Diff a GET from before against one from after (#209). A Dependabot PR gets `@dependabot rebase` only on a conflict.
 
 **A ship merges on green** (`.skills/pr_merge`, #191; upstream's `pr-mode.md` § Merge on green). After Step 6 it runs `pr-merge.sh merge <m> <head>`. That waits until every check run and status on the pushed head is green, `uv audit (report-only)` included, not only the required two. Then it merges with `--merge --match-head-commit <head>`, and the post-merge pass runs in the same ship. The wait defaults to 30 minutes, and a Bash tool call stops at 10: run it in the background, or with `--timeout 540` and again on exit 4. On exits 1, 3, 4 and 5 nothing is merged and the PR stays open:
 - **exit 1, a red check.** Read the job's log. Re-run or fix it only with the operator (a `uv audit (report-only)` failure too), then "ship it" again;
