@@ -94,7 +94,7 @@ The PR pass (Steps 1–7) opens the PR. `Closes #<n>` goes in the PR body, or `R
 - squashing loses the `CR N` commits (#9) and the ancestry the weekly measurement reads;
 - rebase-and-merge rewrites the SHAs, so CI's tested SHA wouldn't be what ships.
 
-A merge commit keeps the PR's head as a parent. Its tree is the head's plus whatever landed on `main` since, which the PR's CI didn't test. `ci.yml`'s push run on `main` tests it in full, and that's the run `deploy.sh` requires before it deploys a SHA. `processor` runs from `/srv/processor/live`, not this checkout, so nothing runs a merged tree before that run passes.
+A merge commit keeps the PR's head as a parent. Its tree is the head's plus whatever landed on `main` since, which the PR's CI didn't test. `ci.yml`'s push run on `main` tests it in full, and that's the run `deploy.sh` requires before it deploys a SHA. `processor` runs from `/srv/processor/live`, not this checkout, so the service never runs a merged tree before that run passes. This checkout can: a hand merge's pull lands the tree first, and `deploy.sh` and the session hooks run from it.
 
 **Required checks, not strict** (#209, as broker#182 and status#195). *Require branches to be up to date* is off (`strict_required_status_checks_policy: false`). With it on, each merge put every other open PR `BEHIND`, which `pr-merge.sh` refuses, so each PR took an update, another gate and another CI run. Strict tested the PR combined with the current `main` before the merge, and that's all it bought. These still hold:
 - each PR's head must pass `lint` and `test`;
