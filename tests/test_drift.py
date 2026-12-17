@@ -187,6 +187,7 @@ class TestVerdict:
             "live": LIVE,
             "main": "unknown",
             "body": "b",
+            "clock": "",
         }
 
     @pytest.mark.parametrize("kind", ["lag", "off_main", "unstamped", "test"])
@@ -367,12 +368,14 @@ class TestAssess:
 
     def test_in_sync_is_one_call(self, github):
         _route_compare(github, "main", compare(status="identical", files=[]))
-        assert assess(LIVE, now=NOW, get=github).kind == "ok"
+        verdict = assess(LIVE, now=NOW, get=github)
+        assert (verdict.kind, verdict.clock) == ("ok", ""), "no clock: nothing waits"
         assert len(github.calls) == 1
 
     def test_docs_alone_never_ask_for_runs(self, github):
         _route_compare(github, "main", compare(1, files=["docs/a.md"]))
-        assert assess(LIVE, now=NOW, get=github).kind == "ok"
+        verdict = assess(LIVE, now=NOW, get=github)
+        assert (verdict.kind, verdict.clock) == ("ok", "")
         assert len(github.calls) == 1
 
     def test_code_within_grace_is_two_calls(self, github):
@@ -381,6 +384,19 @@ class TestAssess:
         verdict = assess(LIVE, now=NOW, get=github)
         assert verdict.kind == "ok"
         assert "1.0 h ago" in verdict.body
+        assert verdict.clock == "measured", "one push is main's own, which counts"
+        assert len(github.calls) == 2
+
+    def test_several_pushes_within_grace_are_within_grace(self, github):
+        """The oldest push may be docs only, and nothing is walked: ok either way (#210)."""
+        _route_compare(github, "main", compare(1, 2))
+        github.route(
+            RUNS_PATH, runs(run(1, NOW - timedelta(hours=2)), run(2, NOW - timedelta(hours=1)))
+        )
+        verdict = assess(LIVE, now=NOW, get=github)
+        assert verdict.kind == "ok"
+        assert "2.0 h ago" in verdict.body
+        assert verdict.clock == "within_grace"
         assert len(github.calls) == 2
 
     def test_code_past_grace_is_a_lag(self, github):
@@ -389,6 +405,7 @@ class TestAssess:
         verdict = assess(LIVE, now=NOW, get=github)
         assert verdict.kind == "lag"
         assert "main's CI: success" in verdict.body
+        assert verdict.clock == "measured"
         assert len(github.calls) == 2
 
     def test_old_docs_then_new_code_starts_the_clock_at_the_code(self, github):
@@ -410,23 +427,12 @@ class TestAssess:
         _route_compare(github, sha(1), compare(1))
         verdict = assess(LIVE, now=NOW, get=github)
         assert verdict.kind == "lag"
-        assert "48.0 h ago" in verdict.body
-
-    @staticmethod
-    def _docs_pushes_then_code(github: FakeGitHub, third: timedelta) -> None:
-        """Pushes 4 and 3 days ago, docs only; a third *third* ago; main now."""
-        _route_compare(github, "main", compare(1, 2, 3, 4))
-        github.route(
-            RUNS_PATH,
-            runs(
-                run(1, NOW - timedelta(days=4)),
-                run(2, NOW - timedelta(days=3)),
-                run(3, NOW - third),
-                run(4, NOW),
-            ),
-        )
-        for n in (1, 2, 3):
-            _route_compare(github, sha(n), compare(n, files=["docs/a.md"]))
+        assert verdict.body == (
+            f"live {LIVE}, main {sha(2)[:12]}: 2 commits ahead, the clock started at the push "
+            "of 2026-09-30T22:00:00Z (48.0 h ago; grace 8 h). main's CI: success — "
+            "scripts/deploy.sh"
+        ), "within the walk limit, the body is unchanged (#210)"
+        assert verdict.clock == "measured"
 
     def test_an_old_skip_ci_tip_on_new_code_is_not_late(self, github):
         """Code pushed 2 h ago under a [skip ci] commit written 3 days ago (CR 10)."""
@@ -453,21 +459,63 @@ class TestAssess:
         verdict = assess(LIVE, now=NOW, get=github)
         assert verdict.kind == "ok"
         assert "1.0 h ago" in verdict.body
+        assert verdict.clock == "within_grace"
+        assert "or later" not in verdict.body
         assert f"compare/{LIVE}...{sha(2)}" not in github.calls
 
-    def test_the_walk_stops_at_its_limit_at_the_first_push_unchecked(self, github, monkeypatch):
-        """Pushes 1 and 2 are known not to count: the code came with 3 at the earliest (CR 1)."""
-        monkeypatch.setattr(drift, "WALK_LIMIT", 2)
-        self._docs_pushes_then_code(github, timedelta(days=2))
+    @staticmethod
+    def _docs_pushes_then_main(github: FakeGitHub, docs: list[timedelta], main: timedelta) -> int:
+        """Docs-only pushes *docs* ago, oldest first, then main's own *main* ago; main's n."""
+        tip = len(docs) + 1
+        _route_compare(github, "main", compare(*range(1, tip + 1)))
+        ages = [*docs, main]
+        github.route(RUNS_PATH, runs(*(run(n, NOW - ages[n - 1]) for n in range(1, tip + 1))))
+        for n in range(1, tip):
+            _route_compare(github, sha(n), compare(n, files=["docs/a.md"]))
+        return tip
+
+    def test_the_walk_stops_at_its_limit_at_the_first_push_unchecked(self, github):
+        """Pushes 1–8 are known not to count: the code came with 9 at the earliest (CR 1), and
+        the body says so: "or later", the walk limit reached (#210)."""
+        days = [timedelta(days=d) for d in range(10, 1, -1)]
+        tip = self._docs_pushes_then_main(github, days, timedelta(hours=1))
         verdict = assess(LIVE, now=NOW, get=github)
-        assert verdict.kind == "lag", "the code may be as old as push 3"
-        assert "48.0 h ago" in verdict.body
-        assert len(github.calls) == 2 + 2
+        assert verdict.kind == "lag", "the code may be as old as push 9"
+        assert verdict.body == (
+            f"live {LIVE}, main {sha(tip)[:12]}: 10 commits ahead, the clock started at the "
+            "push of 2026-09-30T22:00:00Z or later (48.0 h ago; grace 8 h; walk limit 8 "
+            "reached). main's CI: success — scripts/deploy.sh"
+        )
+        assert verdict.clock == "walk_limit"
+        assert len(github.calls) == 2 + drift.WALK_LIMIT
+
+    def test_exactly_walk_limit_pushes_before_mains_reach_mains_own(self, github):
+        """Pushes 1–8 checked, none counts: the walk reached main's own push, a measured
+        clock, and the body is unchanged (#210)."""
+        days = [timedelta(days=d) for d in range(10, 2, -1)]
+        assert len(days) == drift.WALK_LIMIT
+        tip = self._docs_pushes_then_main(github, days, timedelta(days=2))
+        verdict = assess(LIVE, now=NOW, get=github)
+        assert verdict.kind == "lag"
+        assert verdict.body == (
+            f"live {LIVE}, main {sha(tip)[:12]}: 9 commits ahead, the clock started at the "
+            "push of 2026-09-30T22:00:00Z (48.0 h ago; grace 8 h). main's CI: success — "
+            "scripts/deploy.sh"
+        )
+        assert verdict.clock == "measured"
+        assert len(github.calls) == 2 + drift.WALK_LIMIT
 
     def test_past_the_limit_recent_code_is_not_late(self, github, monkeypatch):
         monkeypatch.setattr(drift, "WALK_LIMIT", 2)
-        self._docs_pushes_then_code(github, timedelta(hours=1))
-        assert assess(LIVE, now=NOW, get=github).kind == "ok"
+        docs = [timedelta(days=4), timedelta(days=3), timedelta(hours=1)]
+        self._docs_pushes_then_main(github, docs, timedelta(0))
+        verdict = assess(LIVE, now=NOW, get=github)
+        assert verdict.kind == "ok"
+        assert verdict.clock == "walk_limit", "bounded whatever the verdict"
+        assert verdict.body.endswith(
+            "the clock started at the push of 2026-10-02T21:00:00Z or later "
+            "(1.0 h ago; grace 8 h; walk limit 2 reached)"
+        )
 
 
 class TestAssessWhenGitHubCannotSay:
@@ -640,10 +688,12 @@ class TestTheCommand:
         assert checkin["variables"]["live"] == LIVE
         assert checkin["variables"]["main"] == sha(1)[:12]
         assert "main's CI: success — scripts/deploy.sh" in checkin["variables"]["body"]
-        assert checkin["metadata"] == {"fault": "lag"}
+        assert checkin["variables"]["clock"] == "measured"
+        assert checkin["metadata"] == {"fault": "lag"}, "the clock never joins the fault"
         record = outcome(capsys)
         assert record["level"] == "WARNING"
         assert (record["build"], record["kind"], record["checkin"]) == (LIVE, "lag", 202)
+        assert record["clock"] == "measured", "a journal query need not parse the body (#210)"
 
     def test_a_docs_only_lag_is_ok_however_old(self, world, capsys):
         world.lag(hours=72, files=["docs/DEPLOYMENT.md", "tests/test_drift.py"])
@@ -753,6 +803,6 @@ class TestTheCommand:
         (checkin,) = world.checkins()
         assert checkin["status"] == "alert"
         assert checkin["variables"]["kind"] == "test"
-        assert set(checkin["variables"]) == {"kind", "live", "main", "body"}
+        assert set(checkin["variables"]) == {"kind", "live", "main", "body", "clock"}
         assert checkin["metadata"] == {"fault": "test"}
         assert outcome(capsys)["kind"] == "test"
