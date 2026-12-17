@@ -64,7 +64,7 @@ gh api repos/<owner>/<action>/git/ref/tags/<tag> --jq '.object.type + " " + .obj
 
 ```bash
 # Read the action's release notes, not just the diff: a major can change inputs.
-gh pr comment <N> --body "@dependabot rebase"   # only if main moved; wait for the force-push
+gh pr comment <N> --body "@dependabot rebase"   # only on a conflict; wait for the force-push
 gh pr checks <N> --watch                        # lint and test green on its head
 # check the PR's new SHA against its tag, as under Pins above
 gh pr merge <N> --merge
@@ -72,7 +72,7 @@ git pull --ff-only                              # in this checkout
 ```
 
 - The commit CI tested lands as the merge commit's parent, and its subject (`chore: bump …`) already follows AGENTS.md.
-- Land one PR at a time. After each merge, the next is behind `main`: `@dependabot rebase` it, never `gh pr update-branch`, a push of someone else's.
+- Behind `main` needs nothing (#209). On a conflict, `@dependabot rebase`, never `gh pr update-branch`, a push of someone else's.
 - A major passes `tests/test_ci.py`'s floor (`ACTIONS`) as it is. Raising the floor is a PR of its own: never push to Dependabot's branch, since Dependabot stops rebasing a PR someone else has pushed to.
 - **No deploy:** an action bump touches `.github/` alone, which is outside `RUNTIME_*` ([MONITORING.md § The drift check](MONITORING.md#the-drift-check)).
 
