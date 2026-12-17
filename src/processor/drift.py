@@ -23,7 +23,9 @@ when its push landed, and a commit can be days older than that. Unauthenticated,
 like the deploy gate: the repo is public, and GitHub allows an address 60
 requests an hour, shared with ``scripts/deploy.sh``. A run costs 1 in sync or
 behind in docs, 2 behind in code, and at most 2 + :data:`WALK_LIMIT` past the
-grace (status CR 15).
+grace (status CR 15). Past the walk limit the clock is a bound: the body says
+"or later", and the variable ``clock`` (:data:`Clock`) says how the clock's push
+was found (#210, upstream drift version 3).
 """
 
 import logging
