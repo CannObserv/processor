@@ -187,6 +187,7 @@ class TestVerdict:
             "live": LIVE,
             "main": "unknown",
             "body": "b",
+            "clock": "",
         }
 
     @pytest.mark.parametrize("kind", ["lag", "off_main", "unstamped", "test"])
@@ -702,10 +703,12 @@ class TestTheCommand:
         assert checkin["variables"]["live"] == LIVE
         assert checkin["variables"]["main"] == sha(1)[:12]
         assert "main's CI: success — scripts/deploy.sh" in checkin["variables"]["body"]
-        assert checkin["metadata"] == {"fault": "lag"}
+        assert checkin["variables"]["clock"] == "measured"
+        assert checkin["metadata"] == {"fault": "lag"}, "the clock never joins the fault"
         record = outcome(capsys)
         assert record["level"] == "WARNING"
         assert (record["build"], record["kind"], record["checkin"]) == (LIVE, "lag", 202)
+        assert record["clock"] == "measured", "a journal query need not parse the body (#210)"
 
     def test_a_docs_only_lag_is_ok_however_old(self, world, capsys):
         world.lag(hours=72, files=["docs/DEPLOYMENT.md", "tests/test_drift.py"])
@@ -815,6 +818,6 @@ class TestTheCommand:
         (checkin,) = world.checkins()
         assert checkin["status"] == "alert"
         assert checkin["variables"]["kind"] == "test"
-        assert set(checkin["variables"]) == {"kind", "live", "main", "body"}
+        assert set(checkin["variables"]) == {"kind", "live", "main", "body", "clock"}
         assert checkin["metadata"] == {"fault": "test"}
         assert outcome(capsys)["kind"] == "test"

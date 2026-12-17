@@ -95,7 +95,13 @@ def _drift(settings: DriftSettings, *, test_alert: bool) -> int:
         verdict = drift.deliberate_alert(live)
     else:
         verdict = drift.assess(live, now=datetime.now(UTC), get=drift.github())
-    fields = {"build": live, "main": verdict.main, "kind": verdict.kind, "body": verdict.body}
+    fields = {
+        "build": live,
+        "main": verdict.main,
+        "kind": verdict.kind,
+        "body": verdict.body,
+        "clock": verdict.clock,
+    }
     return _check_in(
         "drift check",
         fields,

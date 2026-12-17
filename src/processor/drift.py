@@ -97,7 +97,13 @@ class Verdict:
 
     def variables(self) -> dict[str, str]:
         """Every variable on every check-in, so the monitor's template always renders."""
-        return {"kind": self.kind, "live": self.live, "main": self.main, "body": self.body}
+        return {
+            "kind": self.kind,
+            "live": self.live,
+            "main": self.main,
+            "body": self.body,
+            "clock": self.clock,
+        }
 
     def metadata(self) -> dict[str, str] | None:
         """An alert's fault, its kind; ``None`` on an ``ok``, so the key is absent (#58).
