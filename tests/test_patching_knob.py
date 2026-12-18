@@ -153,12 +153,16 @@ def test_the_dormant_components_are_purged() -> None:
 
 
 def test_the_window_is_the_owners() -> None:
-    """The cohort operator's Tuesday cycle (#168): it launches at 12:00Z and
-    plans a host only on a window that opens after the launch and closes the same
-    day. Clear of the broker's Mon 23:00-05:00, so the two hosts never patch at once.
-    Every step must fit inside it."""
+    """The cohort operator's Tuesday and Friday cycles (#168, #216): each launches
+    at 12:00Z and plans a host only on a window that opens after the launch and
+    closes the same day. Clear of the broker's Mon 23:00-05:00, so the two hosts
+    never patch at once. Every step must fit inside one. Two weekday lines are a
+    list, both kept (the skill's knob.md)."""
     window = _resolved()["window"]
-    assert [(w["weekday"], w["start"], w["end"]) for w in window] == [("Tue", "14:00", "23:59")]
+    assert [(w["weekday"], w["start"], w["end"]) for w in window] == [
+        ("Tue", "14:00", "23:59"),
+        ("Fri", "14:00", "23:59"),
+    ]
 
 
 def test_the_host_reports_daily_to_the_inventory_service() -> None:

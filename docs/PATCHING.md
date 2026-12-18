@@ -1,26 +1,26 @@
 # Patching
 
-Keeping `co-processor`'s packages current: the posture, the cohort operator's weekly run and the attended fallback, the patch-due check, the daily report, and Node.js from NodeSource (agent tooling only). Deploying and operating: [DEPLOYMENT.md](DEPLOYMENT.md).
+Keeping `co-processor`'s packages current: the posture, the cohort operator's runs on Tuesday and Friday and the attended fallback, the patch-due check, the daily report, and Node.js from NodeSource (agent tooling only). Deploying and operating: [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## At a glance
 
 | Thing | Value |
 |---|---|
-| Patching | `scheduled` (knob `.skills/patching-hosts`, #168): one run a week takes everything, `Tue 14:00–23:59` UTC, by the cohort operator over Tailscale SSH on a plan the owner approves; an attended run here is the fallback. The apt timers are masked. Never a bare `apt-get upgrade`. [§ below](#patching) (#77, #113). A daily report to the inventory service ([§ The daily report](#the-daily-report)), and an hourly patch-due check to Status ([§ The patch-due check](#the-patch-due-check)) |
+| Patching | `scheduled` (knob `.skills/patching-hosts`, #168): two runs a week, `Tue` and `Fri 14:00–23:59` UTC, each taking everything, by the cohort operator over Tailscale SSH on a plan the owner approves; an attended run here is the fallback. The apt timers are masked. Never a bare `apt-get upgrade`. [§ below](#patching) (#77, #113). A daily report to the inventory service ([§ The daily report](#the-daily-report)), and an hourly patch-due check to Status ([§ The patch-due check](#the-patch-due-check)) |
 | Node.js | 24 LTS from NodeSource apt, agent tooling only (mayfly, SocratiCode): `deploy/nodesource.sh install\|check`, [§ below](#nodejs-agent-tooling-only) |
 
 ## Patching
 
-Posture **`scheduled`** since #168 (operator, 2026-12-03; `automatic` from #113, 2026-11-05; `scheduled` from #77), under gregoryfoster/skills `patching-hosts` ([skills/patching-hosts](../skills/patching-hosts/SKILL.md)), read from the knob [.skills/patching-hosts](../.skills/patching-hosts). One lane, weekly (`cadence weekly`):
+Posture **`scheduled`** since #168 (operator, 2026-12-03; `automatic` from #113, 2026-11-05; `scheduled` from #77), under gregoryfoster/skills `patching-hosts` ([skills/patching-hosts](../skills/patching-hosts/SKILL.md)), read from the knob [.skills/patching-hosts](../.skills/patching-hosts). One lane, in two windows a week, Tuesday and Friday (#216), on `cadence weekly`:
 
-- **The cohort operator runs it,** in **`Tue 14:00–23:59` UTC**. It launches at 12:00Z, reads the knob from `main`'s HEAD, plans the host only on a reading under 36 h old ([§ The daily report](#the-daily-report)), and runs the skill's steps over Tailscale SSH as `exedev` ([NETWORK.md § Tailscale SSH](NETWORK.md#tailscale-ssh)), each held to a plan the owner approves on exe.dev. It takes `-security`, `-updates` and the followed origins (`--lane maintenance`), the held steps, and any reboot or restart due. A `-security` fix waits up to 7 days (owner, 2026-12-03). The window is clear of the broker's (`Mon 23:00–05:00`, CannObserv/broker#67): both VMs hold the bus link, so the hosts never patch at once.
+- **The cohort operator runs it,** in **`Tue` and `Fri 14:00–23:59` UTC**, the same cycle each day (Friday from 2026-12-25). It launches at 12:00Z, reads the knob from `main`'s HEAD, plans the host only on a reading under 36 h old ([§ The daily report](#the-daily-report)), and runs the skill's steps over Tailscale SSH as `exedev` ([NETWORK.md § Tailscale SSH](NETWORK.md#tailscale-ssh)), each held to a plan the owner approves on exe.dev. It takes `-security`, `-updates` and the followed origins (`--lane maintenance`), the held steps, and any reboot or restart due. A `-security` fix waits up to 4 days (owner, 2026-12-17; 7 with Tuesday alone). That is the operator's plan, and nothing monitors it: a window is due only if it opens more than 6 days after the last run, so after a run the other day's window isn't, and the patch-due check alerts only after a week with no run ([§ The patch-due check](#the-patch-due-check)). Both windows are clear of the broker's (`Mon 23:00–05:00`, CannObserv/broker#67): both VMs hold the bus link, so the hosts never patch at once.
 - **The fallback is an attended run** in this repo's session, the steps below, inside the window: when the operator doesn't plan the host, or its record says it stopped. A failed first contact is known by about 14:05Z.
 
 **Nothing patches between runs.** The apt timers are masked and `APT::Periodic::Enable` reads the image's `0` (`docker-disable-periodic-update`); `tests/test_apt_scheduled.py` holds both on the node. **Never a bare `apt-get upgrade`:** it takes every origin. The skill's [run.md](../skills/patching-hosts/references/run.md) is the procedure; this section is what is particular to this host. **Back to `automatic`:** #113's three files, their test and their install are as they stood in `11ca178^`, the parent of #168's removal. Restore them, keep both timers' ranges clear of every window (`apply.sh` refuses a step that meets `apt-daily-upgrade.timer`'s), unmask and enable the timers, set the knob, and remove the patch-due check (§ below): it is for a `scheduled` host, and alerts `knob` under any other posture.
 
 | Knob line | Why |
 |---|---|
-| `posture scheduled`, `cadence weekly` | One weekly run takes everything; nothing runs between |
+| `posture scheduled`, `cadence weekly` | A run in each window takes everything; nothing runs between. `weekly`, not a cadence of its own: a window counts toward `cadence:overdue` only once it opens more than 6 days after the last run |
 | `service processor.service` | The reboot chain stops it. `--post-boot` checks its first start and `NRestarts` |
 | `inflight pgrep … processor\._child` | An extraction in progress. The chain checks it again before it stops anything |
 | `health` ×2 | The unit is active, and nothing at `-p warning` in 6 min ([§ Operate → Logs](DEPLOYMENT.md#operate); valid since #76) |
@@ -90,7 +90,7 @@ uv run pytest tests/test_needrestart.py tests/test_tailscaled.py tests/test_apt_
 | `knob` | alert | the posture isn't `scheduled`, or no weekday window says when a run is due |
 | `test` | alert | `--test-alert`, by hand |
 
-- **A closed window with nothing on record** takes one full reading (the lists refreshed into a temp dir, about 12 s). A quiet week writes the report's quiet marker and reads `ok`; anything owed reads `missed` from Wed 00:00:30Z. Each window is read once (`/var/lib/patching-hosts-due/settled`).
+- **A closed window with nothing on record** takes one full reading (the lists refreshed into a temp dir, about 12 s). A quiet week writes the report's quiet marker and reads `ok`; anything owed reads `missed` from 00:00:30Z the day after the due window closes: Wed after a Tuesday, Sat after a Friday. A window that opens within 6 days of a run is never due, so never `missed`. Each window is read once (`/var/lib/patching-hosts-due/settled`).
 - **The knob line** is `patch-due 01M6RKA237BX5MMWH0CM4V599E`: the key file and the URL are the skill's defaults.
 - **The key** is `/etc/patching-hosts/status-checkin.key`, root's, `0600`: a copy of the tenant's `/etc/processor/status-checkin.key` ([PROVISIONING.md § `/etc/processor/`](PROVISIONING.md#etcprocessor)), installed by the owner. The unit loads it by `LoadCredential=`; nothing here reads it, and `install-due.sh` prints `key_file_ok`.
 - **The units** are `install-due.sh`'s, not `deploy/`'s, and § The daily report's rules hold for them: install from `/home/exedev/processor` with absolute paths, never from a worktree; root runs the main checkout's skill; after a skills bump, `git submodule update`, then the install with `--check`. A knob edit reaches the next tick. Only the key path is pinned into the unit: changing it is a re-install.

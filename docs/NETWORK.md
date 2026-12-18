@@ -7,7 +7,7 @@ The tailnet path to the broker: Tailscale's DNS, tailscaled's boot and OOM rank,
 | Thing | Value |
 |---|---|
 | Broker | `broker:6379`, by MagicDNS name, never by address. Tailscale runs `--accept-dns=true`, with an OOM drop-in for tailscaled: [§ below](#tailscale-dns) |
-| Tailscale SSH | On since #168 (2026-12-03), for the cohort operator's weekly run, as `exedev`. sshd is masked: [§ below](#tailscale-ssh) |
+| Tailscale SSH | On since #168 (2026-12-03), for the cohort operator's runs, as `exedev`. sshd is masked: [§ below](#tailscale-ssh) |
 
 ## Tailscale DNS
 
