@@ -51,7 +51,7 @@ The first session in a fresh clone or worktree fails each vendored hook with exi
 - **`using-mayfly-chat` needs Node ≥ 18**; its wrapper exits 4 without it. co-processor has Node 24 LTS from NodeSource apt, installed 2026-09-30 (#6). Linked because the cohort adopts it together (gregoryfoster/skills#302). A channel URL is read/write/delete access: never commit one.
 - **Superpowers' `using-git-worktrees` and `writing-plans` are not linked**: gregoryfoster's own, same-named, win. So brainstorming's hand-off to `superpowers:writing-plans` lands plans in `docs/plans/` (AGENTS.md → *Brainstorming* maps the name; a test holds every `superpowers:<name>` to a link or a mapping). Its filename is `YYYY-MM-DD-<topic-slug>.md`: start the topic with the issue number, so the slug is AGENTS.md's `<issue>-<slug>` (e.g. `2026-09-29-1-processor-v1.md`).
 
-Not linked: `init-project-fastapi` (scaffolder), `vendoring-openapi-client` (no sibling HTTP API called), the other stack variants of review, the deprecated `shipping-work-*` variants, `diagnosing-superpowers` (no sibling links it). The daily refresh never adds symlinks, so a newly published skill is a manual link: diff `ls skills-vendor/*/skills/` against this list.
+Not linked: `init-project-fastapi` (scaffolder), `vendoring-openapi-client` (no sibling HTTP API called), the deprecated `reviewing-code-*` and `shipping-work-*` variants, `diagnosing-superpowers` (no sibling links it). The daily refresh never adds symlinks, so a newly published skill is a manual link: diff `ls skills-vendor/*/skills/` against this list.
 
 ## Overrides
 
@@ -86,7 +86,7 @@ One skill since #115, which detects the stack: `Detected: toolchain uv`, with no
 | `doc-sensitive-paths`, `doc-sections` | tailored | Committed together, or every hit says which half is the default. A dead entry, a missing doc or a missing heading fails `tests/test_shipping_knobs.py` |
 | `gate-stamp-inputs` | `.env` | Replaces the default, so `.env` is named again (`tests/test_child.py` probes it). `.wheelhouse/*` left with #121: no untracked file decides which co-core installs |
 | `attest-local-gate` | `on` | `push.sh` gates the exact tree, then posts `gate/local` on the pushed SHA (#147). An attested PR's CI skips the suite but not the integration tier: [DEPENDENCIES.md § Local-gate attestation](DEPENDENCIES.md#local-gate-attestation). Ship from a clean tree, submodules included |
-| `import-targets`, `pre-ship-uv-args` | absent | The default `processor` is right, and CI's `uv run pytest` takes no group |
+| `import-targets`, `pre-ship-uv-args` | absent | The default `processor` (`[project] name`) is right, for the gate's import and review's (#208), and CI's `uv run pytest` takes no group |
 
 ### Merging under `pr`
 
