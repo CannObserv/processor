@@ -20,7 +20,7 @@ Posture **`scheduled`** since #168 (operator, 2026-12-03; `automatic` from #113,
 
 | Knob line | Why |
 |---|---|
-| `posture scheduled`, `cadence weekly` | A run in each window takes everything; nothing runs between. `weekly`, not a cadence of its own: a window counts toward `cadence:overdue` only once it opens more than 6 days after the last run |
+| `posture scheduled`, `cadence weekly` | A run in each window takes everything; nothing runs between. `weekly` stays: the windows are alternatives (§ above) |
 | `service processor.service` | The reboot chain stops it. `--post-boot` checks its first start and `NRestarts` |
 | `inflight pgrep … processor\._child` | An extraction in progress. The chain checks it again before it stops anything |
 | `health` ×2 | The unit is active, and nothing at `-p warning` in 6 min ([§ Operate → Logs](DEPLOYMENT.md#operate); valid since #76) |
