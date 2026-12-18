@@ -135,7 +135,7 @@ The script and its workflow:
 
 What the window doesn't cover:
 - A disclosure mid-week waits for the next window, Tuesday or Friday, at most 4 days. Between windows, `audit.yml` alone sees it.
-- A skipped window means no read that week, and no reading says so. A run without step 9 leaves the class in its other probes' `not_read`.
+- A skipped window means no read until the next window's run, and no reading says so. A run without step 9 leaves the class in its other probes' `not_read`.
 - A unit moved off the lock would read clean: the probe finds trees only through `WorkingDirectory=`, and one with no lockfile still reads complete. That is the test's case.
 - The run never re-locks. A finding there goes to "Where a finding goes", above, outside the window.
 
