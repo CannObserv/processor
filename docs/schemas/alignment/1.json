@@ -1,0 +1,287 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/CannObserv/processor/blob/main/docs/schemas/alignment/1.json",
+  "title": "Alignment document, schema_version 1",
+  "description": "Processor's align output (application/vnd.cannobserv.alignment+json), owned by CannObserv/processor (#197). Its reading model is co-core's co_core.pure.align.models.AlignmentDocument, a mirror. Times are seconds rounded to the microsecond; an offset is target time minus reference time; an uncertainty is a measured MAD. Stored as canonical JSON: sorted keys, no whitespace, UTF-8.",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "algorithm_version": {
+      "type": "integer"
+    },
+    "spec_fingerprint": {
+      "type": "string",
+      "pattern": "^spec1:sha256:[0-9a-f]{64}$"
+    },
+    "reference_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "target_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "reference_audio_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "target_audio_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "reference_duration": {
+      "type": "number"
+    },
+    "target_duration": {
+      "type": "number"
+    },
+    "windows": {
+      "type": "integer"
+    },
+    "windows_located": {
+      "type": "integer"
+    },
+    "segments": {
+      "items": {
+        "$ref": "#/$defs/SegmentAlignment"
+      },
+      "type": "array"
+    },
+    "pieces": {
+      "items": {
+        "$ref": "#/$defs/Piece"
+      },
+      "type": "array"
+    },
+    "steps": {
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "type": "array"
+    },
+    "target_coverage": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TargetCoverage"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "algorithm_version",
+    "spec_fingerprint",
+    "reference_digest",
+    "target_digest",
+    "reference_audio_digest",
+    "target_audio_digest",
+    "reference_duration",
+    "target_duration",
+    "windows",
+    "windows_located",
+    "segments",
+    "pieces",
+    "steps",
+    "target_coverage"
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "Piece": {
+      "properties": {
+        "ref_start": {
+          "type": "number"
+        },
+        "ref_end": {
+          "type": "number"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "slope_ppm": {
+          "type": "number"
+        },
+        "dispersion": {
+          "type": "number"
+        },
+        "windows": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ref_start",
+        "ref_end",
+        "offset",
+        "slope_ppm",
+        "dispersion",
+        "windows"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    },
+    "SegmentAlignment": {
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "measured",
+            "inherited",
+            "refused"
+          ],
+          "type": "string"
+        },
+        "start_status": {
+          "enum": [
+            "measured",
+            "inherited",
+            "refused"
+          ],
+          "type": "string"
+        },
+        "end_status": {
+          "enum": [
+            "measured",
+            "inherited",
+            "refused"
+          ],
+          "type": "string"
+        },
+        "start_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "end_offset": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "start_uncertainty": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "end_uncertainty": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "start_windows": {
+          "type": "integer"
+        },
+        "start_agreeing": {
+          "type": "integer"
+        },
+        "end_windows": {
+          "type": "integer"
+        },
+        "end_agreeing": {
+          "type": "integer"
+        },
+        "start_peak_ratio": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "end_peak_ratio": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "window_ms": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "status",
+        "start_status",
+        "end_status",
+        "start_offset",
+        "end_offset",
+        "start_uncertainty",
+        "end_uncertainty",
+        "start_windows",
+        "start_agreeing",
+        "end_windows",
+        "end_agreeing",
+        "start_peak_ratio",
+        "end_peak_ratio",
+        "window_ms"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    },
+    "Step": {
+      "properties": {
+        "ref_time": {
+          "type": "number"
+        },
+        "ref_resume": {
+          "type": "number"
+        },
+        "size": {
+          "type": "number"
+        },
+        "before_offset": {
+          "type": "number"
+        },
+        "after_offset": {
+          "type": "number"
+        },
+        "segment_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ref_time",
+        "ref_resume",
+        "size",
+        "before_offset",
+        "after_offset",
+        "segment_key"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    },
+    "TargetCoverage": {
+      "properties": {
+        "ref_start": {
+          "type": "number"
+        },
+        "ref_end": {
+          "type": "number"
+        },
+        "target_start": {
+          "type": "number"
+        },
+        "target_end": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "ref_start",
+        "ref_end",
+        "target_start",
+        "target_end"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  }
+}

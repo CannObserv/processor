@@ -1,0 +1,315 @@
+"""The media transforms' pure core: ``audio_features`` and ``align`` (#197, spec §3, §7).
+
+The goldens come from co-core's align API directly (``scripts/gen_align_goldens.py``),
+never from Processor's code. Their bytes are ``co-processor``'s: an envelope can move
+in its last bits across CPUs (co-core pins its own golden within 2e-4), so the byte
+pins run there, and elsewhere the outputs are compared within that tolerance.
+"""
+
+import hashlib
+import json
+import re
+import socket
+from pathlib import Path
+
+import numpy as np
+import pytest
+from co_core.pure.align import (
+    ALIGN_ALGORITHM_VERSION,
+    FEATURES_ALGORITHM_VERSION,
+    AlignmentDocument,
+    AlignSpec,
+    FeaturesSpec,
+)
+from co_core.pure.align.errors import FeaturesFormatError, FeaturesInputError
+from co_core.pure.align.features import decode_envelope
+from co_core.pure.extract.spec_fingerprint import spec_fingerprint
+
+from processor.processors.align import (
+    MediaOutcome,
+    UnsupportedSpecError,
+    align,
+    alignment_bytes,
+    audio_features,
+)
+from processor.processors.extract import PROCESSOR_VERSION
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / "tests" / "fixtures" / "align"
+GOLDENS = json.loads((FIXTURES / "goldens.json").read_text())
+SCHEMA = json.loads((ROOT / "docs" / "schemas" / "alignment" / "1.json").read_text())
+REFERENCE = (FIXTURES / "reference.opus").read_bytes()
+TARGET = (FIXTURES / "reference_aac.opus").read_bytes()
+SPEC = GOLDENS["spec"]
+ON_HOST = socket.gethostname() == GOLDENS["host"]
+# co-core's own tolerance for its features golden (tests/co_core/pure/align/test_features.py).
+ENVELOPE_ATOL = 2e-4
+
+
+def _golden(name: str) -> bytes:
+    return (FIXTURES / name).read_bytes()
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+# --- the goldens ---------------------------------------------------------------------
+
+
+def test_goldens_are_the_pinned_co_core_and_algorithms() -> None:
+    # A co-core bump or an algorithm version bump regenerates them, deliberately.
+    from importlib.metadata import version
+
+    assert GOLDENS["co_core"] == version("co-core")
+    assert GOLDENS["features_algorithm_version"] == FEATURES_ALGORITHM_VERSION
+    assert GOLDENS["align_algorithm_version"] == ALIGN_ALGORITHM_VERSION
+
+
+def test_golden_files_are_the_recorded_bytes() -> None:
+    for name, digest in GOLDENS["sha256"].items():
+        assert _sha256(_golden(name)) == digest, name
+
+
+def test_the_reference_envelope_is_co_cores_own_golden() -> None:
+    # cannobserv tests/co_core/pure/align/test_features.py, GOLDEN_DIGESTS[1].
+    assert GOLDENS["sha256"]["reference.envelope"] == (
+        "e4831b6450c8765702e414e90a8f7e1c34a7bf2abf24b55b73d2acc5eeda70e1"
+    )
+
+
+@pytest.mark.parametrize("name", ["reference", "reference_aac"])
+def test_features_reproduce_the_golden(name: str) -> None:
+    outcome = audio_features((FIXTURES / f"{name}.opus").read_bytes(), "audio/ogg", {})
+    golden = _golden(f"{name}.envelope")
+    if ON_HOST:
+        assert outcome.output == golden
+        return
+    header, series = decode_envelope(outcome.output)
+    golden_header, golden_series = decode_envelope(golden)
+    assert header == golden_header
+    assert float(np.abs(series - golden_series).max()) <= ENVELOPE_ATOL
+
+
+def test_align_reproduces_the_golden() -> None:
+    outcome = align(_golden("reference.envelope"), None, SPEC, _golden("reference_aac.envelope"))
+    golden = AlignmentDocument.model_validate_json(_golden("alignment.json"))
+    if ON_HOST:
+        assert outcome.output == alignment_bytes(golden)
+        return
+    document = AlignmentDocument.model_validate_json(outcome.output)
+    assert [s.status for s in document.segments] == [s.status for s in golden.segments]
+    for ours, theirs in zip(document.segments, golden.segments, strict=True):
+        assert ours.start_offset == pytest.approx(theirs.start_offset, abs=1e-3)
+        assert ours.end_offset == pytest.approx(theirs.end_offset, abs=1e-3)
+
+
+@pytest.mark.skipif(not ON_HOST, reason="the byte pin is co-processor's")
+def test_the_whole_chain_from_analysis_copies_is_pinned() -> None:
+    reference = audio_features(REFERENCE, "audio/ogg", {}).output
+    target = audio_features(TARGET, "audio/ogg", {}).output
+    document = align(reference, None, SPEC, target).output
+    assert _sha256(document) == _sha256(
+        alignment_bytes(AlignmentDocument.model_validate_json(_golden("alignment.json")))
+    )
+
+
+# --- the outcome ---------------------------------------------------------------------
+
+
+def test_features_outcome_reports_what_a_fact_needs() -> None:
+    spec = FeaturesSpec().to_spec()
+    outcome = audio_features(REFERENCE, "audio/ogg", spec)
+    assert isinstance(outcome, MediaOutcome)
+    assert outcome.empty is False
+    assert outcome.output_digest == f"sha256:{_sha256(outcome.output)}"
+    assert outcome.spec_fingerprint == spec_fingerprint(spec) == FeaturesSpec().fingerprint()
+    assert outcome.spec_schema_version == 1
+    assert outcome.processor_version == PROCESSOR_VERSION
+    header, _ = decode_envelope(outcome.output)
+    assert header.input_digest == _sha256(REFERENCE)
+
+
+def test_align_outcome_is_canonical_json_of_the_document() -> None:
+    outcome = align(_golden("reference.envelope"), None, SPEC, _golden("reference_aac.envelope"))
+    text = outcome.output.decode("utf-8")
+    parsed = json.loads(text)
+    canonical = json.dumps(parsed, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert text == canonical
+    assert outcome.output == alignment_bytes(AlignmentDocument.model_validate_json(text))
+    assert outcome.output_digest == f"sha256:{_sha256(outcome.output)}"
+    assert parsed["reference_digest"] == _sha256(_golden("reference.envelope"))
+    assert parsed["target_digest"] == _sha256(_golden("reference_aac.envelope"))
+
+
+def test_the_fact_fingerprints_the_commands_spec_and_the_document_the_parsed_one() -> None:
+    # The contract: the fact names the spec on the command. A partial spec is valid,
+    # and its defaults are filled in only for the document's own fingerprint.
+    partial = {"segments": SPEC["segments"]}
+    outcome = align(_golden("reference.envelope"), None, partial, _golden("reference_aac.envelope"))
+    assert outcome.spec_fingerprint == spec_fingerprint(partial)
+    document = json.loads(outcome.output)
+    assert document["spec_fingerprint"] == AlignSpec.model_validate(partial).fingerprint()
+    assert document["spec_fingerprint"] != outcome.spec_fingerprint
+
+
+# --- refusals: ValueErrors, so the child reports them raised (terminal) ---------------
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [{"algorithm_version": FEATURES_ALGORITHM_VERSION + 1}, {"algorithm_version": 0}],
+    ids=["newer", "older"],
+)
+def test_features_refuse_an_algorithm_version_they_do_not_run(spec: dict) -> None:
+    with pytest.raises(UnsupportedSpecError, match="algorithm_version"):
+        audio_features(REFERENCE, "audio/ogg", spec)
+
+
+def test_align_refuses_an_algorithm_version_it_does_not_run() -> None:
+    spec = SPEC | {"algorithm_version": ALIGN_ALGORITHM_VERSION + 1}
+    with pytest.raises(UnsupportedSpecError, match="algorithm_version"):
+        align(_golden("reference.envelope"), None, spec, _golden("reference_aac.envelope"))
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [{"unknown": 1}, {"algorithm_version": 1.0}, {"algorithm_version": "1"}],
+    ids=["extra-key", "float", "string"],
+)
+def test_features_refuse_a_spec_the_model_refuses(spec: dict) -> None:
+    with pytest.raises(ValueError, match="FeaturesSpec"):
+        audio_features(REFERENCE, "audio/ogg", spec)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"segments": [{"key": "a", "start_us": 5.0, "end_us": 10_000_000}]},
+        {"segments": [{"key": "a", "start_us": 10, "end_us": 5}]},
+        {"window_ms": 10_000, "hop_ms": 20_000},
+        {"min_similarity_pct": 0.5},
+    ],
+    ids=["float-span", "reversed", "hop-over-window", "float-pct"],
+)
+def test_align_refuses_a_spec_the_model_refuses(spec: dict) -> None:
+    with pytest.raises(ValueError, match="AlignSpec"):
+        align(_golden("reference.envelope"), None, spec, _golden("reference_aac.envelope"))
+
+
+def test_features_refuse_bytes_that_are_not_audio() -> None:
+    with pytest.raises(FeaturesInputError):
+        audio_features(b"<html>not audio</html>", "audio/ogg", {})
+
+
+def test_align_refuses_inputs_that_are_not_envelopes() -> None:
+    with pytest.raises(FeaturesFormatError):
+        align(REFERENCE, None, SPEC, _golden("reference_aac.envelope"))
+    with pytest.raises(FeaturesFormatError):
+        align(_golden("reference.envelope"), None, SPEC, b"COEV")
+
+
+def test_refusals_are_value_errors() -> None:
+    # The child reports any raise as `raised`, a terminal extraction_error; the type
+    # matters to co-core's contract (spec §4), which classifies refusals as ValueError.
+    assert issubclass(UnsupportedSpecError, ValueError)
+
+
+# --- the schema Processor owns -------------------------------------------------------
+
+
+def _validate(instance: object, schema: dict, path: str = "$") -> None:
+    """The JSON Schema subset ``docs/schemas/alignment/1.json`` uses."""
+    if "$ref" in schema:
+        schema = SCHEMA["$defs"][schema["$ref"].rsplit("/", 1)[-1]]
+    if "anyOf" in schema:
+        errors = []
+        for option in schema["anyOf"]:
+            try:
+                _validate(instance, option, path)
+                return
+            except AssertionError as exc:
+                errors.append(str(exc))
+        raise AssertionError(f"{path}: no anyOf branch matched: {errors}")
+    if "const" in schema:
+        assert instance == schema["const"], path
+    if "enum" in schema:
+        assert instance in schema["enum"], path
+    types = schema.get("type")
+    if types is not None:
+        types = [types] if isinstance(types, str) else types
+        checks = {
+            "string": lambda v: isinstance(v, str),
+            "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+            "number": lambda v: isinstance(v, int | float) and not isinstance(v, bool),
+            "null": lambda v: v is None,
+            "array": lambda v: isinstance(v, list),
+            "object": lambda v: isinstance(v, dict),
+        }
+        assert any(checks[t](instance) for t in types), f"{path}: {instance!r} is not {types}"
+    if "pattern" in schema:
+        assert re.search(schema["pattern"], instance), f"{path}: {instance!r}"
+    if isinstance(instance, dict) and "properties" in schema:
+        assert set(schema["required"]) <= instance.keys(), f"{path}: missing fields"
+        if schema.get("additionalProperties") is False:
+            assert instance.keys() <= schema["properties"].keys(), f"{path}: extra fields"
+        for key, value in instance.items():
+            _validate(value, schema["properties"][key], f"{path}.{key}")
+    if isinstance(instance, list) and "items" in schema:
+        for i, item in enumerate(instance):
+            _validate(item, schema["items"], f"{path}[{i}]")
+
+
+def _fields(model: type) -> set[str]:
+    return set(model.model_fields)
+
+
+def test_co_cores_reading_model_mirrors_the_schema() -> None:
+    # Processor owns the schema; co-core's model is its mirror (the charter's Specs
+    # rule). Field for field, both ways, at every level.
+    from co_core.pure.align import Piece, SegmentAlignment, Step, TargetCoverage
+
+    assert _fields(AlignmentDocument) == set(SCHEMA["properties"])
+    for model in (Piece, SegmentAlignment, Step, TargetCoverage):
+        assert _fields(model) == set(SCHEMA["$defs"][model.__name__]["properties"]), model
+
+
+def test_the_golden_document_validates() -> None:
+    outcome = align(_golden("reference.envelope"), None, SPEC, _golden("reference_aac.envelope"))
+    _validate(json.loads(outcome.output), SCHEMA)
+
+
+def test_a_document_with_steps_and_refusals_validates() -> None:
+    # The golden has neither steps nor refused boundaries: cut 20 s out of the target's
+    # envelope and ask for a Segment too short to measure.
+    header, series = decode_envelope(_golden("reference_aac.envelope"))
+    cut = np.concatenate([series[:12_000], series[14_000:]]).astype("<f4")
+    from co_core.pure.align.features import encode_envelope
+
+    target = encode_envelope(cut, samples=cut.size * 160, input_digest=header.input_digest)
+    spec = SPEC | {
+        "segments": [
+            {"key": "a", "start_us": 5_000_000, "end_us": 100_000_000},
+            {"key": "b", "start_us": 100_000_000, "end_us": 101_000_000},
+            {"key": "c", "start_us": 101_000_000, "end_us": 235_000_000},
+        ]
+    }
+    document = json.loads(align(_golden("reference.envelope"), None, spec, target).output)
+    assert document["steps"], "the cut should show as a step"
+    _validate(document, SCHEMA)
+
+
+def test_the_validator_refuses_what_the_schema_refuses() -> None:
+    # Control: the hand-rolled validator is not vacuous.
+    document = json.loads(
+        align(_golden("reference.envelope"), None, SPEC, _golden("reference_aac.envelope")).output
+    )
+    for broken in (
+        document | {"extra": 1},
+        {k: v for k, v in document.items() if k != "windows"},
+        document | {"reference_digest": "sha256:" + document["reference_digest"]},
+        document | {"schema_version": 2},
+        document | {"segments": [document["segments"][0] | {"status": "guessed"}]},
+    ):
+        with pytest.raises(AssertionError):
+            _validate(broken, SCHEMA)
