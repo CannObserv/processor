@@ -8,9 +8,9 @@ dependencies = [
     # Exact, and Processor owns the pin (spec D5, §5). processor_version is
     # "<co-core version>+<LOCAL_GENERATION>", so a bump moves every fact Watcher
     # compares; tests/test_pin.py makes one a deliberate, test-failing act.
-    "co-core[extract]==0.51.1",
-    "co-core-aio[bus]==0.51.1",
-    "co-core-sync[gcs]==0.51.1",
+    "co-core[extract,align]==0.54.10",
+    "co-core-aio[bus]==0.54.10",
+    "co-core-sync[gcs]==0.54.10",
     # All three come from the co-pypi index alone ([tool.uv.sources]), each declared
     # here: uv binds a source to a direct dependency only (#121).
     "pydantic>=2.12,<3",

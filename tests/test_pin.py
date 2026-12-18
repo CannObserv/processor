@@ -14,7 +14,9 @@ premise (processor#57).
 function of (bytes, spec, ``processor_version``) only while the extraction stack holds
 still between co-core bumps. ``EXTRACTION_STACK`` makes moving it deliberate too: a
 re-lock that moves it outside a co-core bump also bumps ``LOCAL_GENERATION`` (§5,
-amended 2026-10-24, processor#71).
+amended 2026-10-24, processor#71). ``ALIGN_STACK`` holds the media transforms' stack
+(co-core's ``align`` extra: numpy, soundfile with the libsndfile it bundles) the same
+way (processor#197).
 """
 
 import ast
@@ -26,7 +28,7 @@ import pytest
 
 from processor.processors.extract import LOCAL_GENERATION, PROCESSOR_VERSION
 
-EXPECTED = "0.51.1"
+EXPECTED = "0.54.10"
 ROOT = Path(__file__).resolve().parent.parent
 PINNED = ("co-core", "co-core-aio", "co-core-sync")
 SRC = ROOT / "src" / "processor"
@@ -49,6 +51,16 @@ EXTRACTION_STACK = {
     "soupsieve": "4.1.3",
     "typing-extensions": "4.16.0",
     "webencodings": "0.6.1",
+}
+# The transitive closure of co-core's ``align`` extra in uv.lock: what turns an analysis
+# copy into an envelope and two envelopes into a document (#197). soundfile bundles
+# libsndfile and numpy its BLAS, so their versions cover the native code too.
+ALIGN_STACK = {
+    "cffi": "2.1.1",
+    "numpy": "2.5.5",
+    "pycparser": "3.0",
+    "soundfile": "0.14.0",
+    "typing-extensions": "4.16.0",
 }
 STACK_MOVED = (
     "The extraction stack moved: {moved}. processor_version can't see it, and Watcher "
@@ -85,10 +97,10 @@ def _lock_versions() -> dict[str, str]:
     return {name: p["version"] for name, p in _lock_packages().items()}
 
 
-def _extraction_stack() -> dict[str, str]:
-    # Walk the lock from co-core's extract extra, so a new transitive dependency counts.
+def _extraction_stack(extra: str = "extract") -> dict[str, str]:
+    # Walk the lock from a co-core extra, so a new transitive dependency counts.
     packages = _lock_packages()
-    todo = [d["name"] for d in packages["co-core"]["optional-dependencies"]["extract"]]
+    todo = [d["name"] for d in packages["co-core"]["optional-dependencies"][extra]]
     seen: set[str] = set()
     while todo:
         name = todo.pop()
@@ -98,13 +110,11 @@ def _extraction_stack() -> dict[str, str]:
     return {name: packages[name]["version"] for name in sorted(seen)}
 
 
-def _moved(actual: dict[str, str | None]) -> dict[str, tuple[str | None, str | None]]:
-    names = EXTRACTION_STACK.keys() | actual.keys()
-    return {
-        n: (EXTRACTION_STACK.get(n), actual.get(n))
-        for n in sorted(names)
-        if EXTRACTION_STACK.get(n) != actual.get(n)
-    }
+def _moved(
+    actual: dict[str, str | None], held: dict[str, str] = EXTRACTION_STACK
+) -> dict[str, tuple[str | None, str | None]]:
+    names = held.keys() | actual.keys()
+    return {n: (held.get(n), actual.get(n)) for n in sorted(names) if held.get(n) != actual.get(n)}
 
 
 @pytest.mark.parametrize("name", PINNED)
@@ -137,6 +147,22 @@ def test_the_lock_holds_the_extraction_stack() -> None:
 def test_the_venv_holds_the_extraction_stack() -> None:
     moved = _moved({name: version(name) for name in EXTRACTION_STACK})
     assert not moved, STACK_MOVED.format(moved=moved)
+
+
+def test_the_lock_holds_the_align_stack() -> None:
+    moved = _moved(_extraction_stack("align"), ALIGN_STACK)
+    assert not moved, STACK_MOVED.format(moved=moved)
+
+
+def test_the_venv_holds_the_align_stack() -> None:
+    moved = _moved({name: version(name) for name in ALIGN_STACK}, ALIGN_STACK)
+    assert not moved, STACK_MOVED.format(moved=moved)
+
+
+def test_pyproject_installs_the_align_extra() -> None:
+    deps = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
+    (spec,) = [d for d in deps if d.split("[")[0] == "co-core"]
+    assert "align" in spec.split("[")[1].split("]")[0].split(","), spec
 
 
 def test_the_stack_walk_sees_the_extract_extra_and_its_dependencies() -> None:
