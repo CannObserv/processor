@@ -14,6 +14,7 @@ What the operator set up once, on `co-processor` and around it: grants and crede
 | A direct tailnet path to the broker. On 2026-10-02 it formed under traffic (1 ms, a hairpin through the NAT both VMs share) and fell back to DERP `sea` (16–18 ms) after 150 s idle; on 2026-09-30 it never formed. Not a go-live blocker: only slower over DERP | tailnet / broker side | #15, done for this node: holds under the running service (direct, 1 ms, through 5 min with no pings, 2026-10-02 23:35Z), and through a reboot of `co-processor` (2026-10-03 16:53Z: direct on the first ping, still direct after 5 idle minutes). A broker reboot is the broker's to schedule and is untested |
 | Bucket `gs://co-gcs-processor`, UBLA, public access prevention, no lifecycle | GCP | done 2026-10-02, [GCP provisioning](#gcp-provisioning) (spec §2) |
 | SA `co-gcs-processor-writer`: `objectCreator` + `objectViewer` on `co-gcs-processor` (**no delete**), `objectViewer` on `co-gcs-blobs` | GCP | done 2026-10-02, [GCP provisioning](#gcp-provisioning) (spec §2) |
+| SA `co-gcs-processor-writer`: `objectViewer` on `co-gcs-replicator`, bucket level (the analysis copies `audio_features` reads, #197) | GCP | **pending**, the operator's, CannObserv/cli#1558. Not a deploy gate: until it lands, the boot preflight warns and a media read's 403 leaves its command pending (spec §4) |
 | SA key at `/etc/processor/co-gcs-processor-writer.json` (root 600 since #2; the unit's `LoadCredential=`) | this VM | done 2026-10-02; the writer's preflight reached both buckets |
 | User `processor` (system, no home, no sudo, not in `docker`); `/srv/processor` (`exedev`, 755); `/etc/processor` root-only | this VM | #2, [Install](#install-once-2s-stage-b) |
 | `docker.socket` disabled | this VM | done 2026-10-05 (operator, #2 gate 1); docker purged 2026-11-26, with its group (#143) |
@@ -72,6 +73,10 @@ gcloud storage buckets add-iam-policy-binding gs://co-gcs-processor \
 gcloud storage buckets add-iam-policy-binding gs://co-gcs-processor \
   --member="serviceAccount:${SA}" --role=roles/storage.objectViewer
 gcloud storage buckets add-iam-policy-binding gs://co-gcs-blobs \
+  --member="serviceAccount:${SA}" --role=roles/storage.objectViewer
+# Since #197 (CannObserv/cli#1558, the operator's): Replicator's permanent tier, where
+# the analysis copies live. Read only, bucket level.
+gcloud storage buckets add-iam-policy-binding gs://co-gcs-replicator \
   --member="serviceAccount:${SA}" --role=roles/storage.objectViewer
 
 # 4. Retired 2026-11-15: Watcher's reader, co-gcs-blob-reader (granted 2026-10-02,
@@ -135,8 +140,11 @@ CO_PROCESSOR_BUS_URL=redis://processor:<password>@broker:6379/0
 # Optional overrides; defaults in src/processor/settings.py:
 # CO_PROCESSOR_CHILD_CONTAINMENT=required    # off: Rollback A only (§ Containment)
 # CO_PROCESSOR_EXTRACTION_TIMEOUT_S=120
+# CO_PROCESSOR_AUDIO_FEATURES_TIMEOUT_S=120  # #197; Archiver's N x 3 x the longest
+# CO_PROCESSOR_ALIGN_TIMEOUT_S=240           #   + 120 must stay under Watcher's 1,800 s
+# CO_PROCESSOR_PERMANENT_BUCKET=co-gcs-replicator
 # CO_PROCESSOR_RLIMIT_AS_BYTES=3221225472
-# CO_PROCESSOR_RECLAIM_MIN_IDLE_MS=600000    # must exceed timeout + 60 s
+# CO_PROCESSOR_RECLAIM_MIN_IDLE_MS=600000    # must exceed the longest timeout + 60 s
 # CO_PROCESSOR_RECLAIM_INTERVAL_S=60
 # CO_PROCESSOR_MAX_ATTEMPTS=3
 # CO_PROCESSOR_CONSUMER_NAME=co-processor

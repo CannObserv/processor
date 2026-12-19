@@ -371,6 +371,15 @@ async def test_gcs_failures_leave_the_entry_pending(h: Harness, exc, where: str)
     assert h.publisher.effects == []
 
 
+async def test_a_missing_permanent_grant_leaves_media_commands_pending(h: Harness) -> None:
+    # Until cli#1558 grants objectViewer on co-gcs-replicator, its reads are 403: the
+    # command waits for the grant, uncapped, rather than failing terminally (#197).
+    message = h.features_message()
+    h.permanent_override = FlakyStore(h.permanent, method="open", exc=gapi.Forbidden("403"))
+    assert (await h.run(message, attempt=3)).action == "leave_pending"
+    assert h.publisher.effects == []
+
+
 @pytest.mark.parametrize(
     "exc",
     [

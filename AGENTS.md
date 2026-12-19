@@ -4,7 +4,7 @@ Be terse. Prefer fragments over full sentences. Skip filler and preamble. Lead w
 
 ## Project Overview
 
-The cohort's **headless discrete-transform service**. Consumes `content.process` from the cohort broker, runs one transform per command, stores the output by hash, publishes `content.derived`. v1 = Watcher's text extraction (`command.processor == "extract"`). No UI, no database. A command is a pure function of (input bytes, spec, `processor_version`).
+The cohort's **headless discrete-transform service**. Consumes `content.process` from the cohort broker, runs one transform per command, stores the output by hash, publishes `content.derived`. Transforms: Watcher's `extract`; Archiver's `audio_features`, `align`. No UI, no database. A command is a pure function of (input bytes, spec, `processor_version`).
 
 Design of record: [docs/specs/2026-09-29-processor-service-design.md](docs/specs/2026-09-29-processor-service-design.md) (the spec). Tracking issue: #1. **Read the spec before changing behaviour**; it is self-contained and names every co-core symbol used.
 
@@ -24,7 +24,7 @@ TDD required. Red → Green → Refactor. No production code without a failing t
 
 Python 3.12, uv, hatchling src layout, pytest, ruff.
 
-**co-core is pinned exactly (`==0.51.1`); Processor owns the pin** (spec D5, §5; since watcher#350 nothing else extracts). `processor_version` = `"<co-core version>+<LOCAL_GENERATION>"`; a pin test makes every bump a deliberate, test-failing act. Never let a dependency bot or `uv lock --upgrade` move co-core. A bump gives Watcher notice (it re-baselines on `processor_version`). It is coordinated with Watcher only if it changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. Procedure: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#bumping-co-core). The extraction stack (co-core's `extract` extra, closure: pypdf, lxml, …) is held too: moving it outside a co-core bump bumps `LOCAL_GENERATION` (#71, [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#extraction-dependencies)).
+**co-core is pinned exactly (`==0.54.10`); Processor owns the pin** (spec D5, §5; since watcher#350 nothing else extracts). `processor_version` = `"<co-core version>+<LOCAL_GENERATION>"`; a pin test makes every bump a deliberate, test-failing act. Never let a dependency bot or `uv lock --upgrade` move co-core. A bump gives Watcher notice (it re-baselines on `processor_version`). It is coordinated with Watcher only if it changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. Procedure: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#bumping-co-core). The `extract` and `align` extras' closures (pypdf, lxml, numpy, …) are held too: moving one outside a bump bumps `LOCAL_GENERATION` (#71, [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#extraction-dependencies)).
 
 **The co-pypi index.** `co-core`, `co-core-aio`, `co-core-sync` resolve only from the explicit `co-pypi` Artifact Registry index (`pyproject.toml`, #121). The lock holds each file's sha256, and `uv sync --locked` refuses a miss. `uv lock`, and a `uv sync` that downloads, need the reader's token: `bash scripts/co-pypi.sh uv …` mints it for that one `uv`, and never prints it.
 
@@ -35,7 +35,7 @@ Python 3.12, uv, hatchling src layout, pytest, ruff.
 | VM | exe.dev `co-processor` (8 GB, 2 vCPU), tag `processor` |
 | Broker | `broker:6379`, by MagicDNS name, never by address. Tailscale runs `--accept-dns=true`, with an OOM drop-in for tailscaled: [docs/NETWORK.md](docs/NETWORK.md#tailscale-dns) |
 | Scratch bus | `valkey-server` on `localhost:6379` — tests and smoke runs only |
-| Input | `gs://co-gcs-blobs` (Replicator's raw blobs), read-only |
+| Input | `gs://co-gcs-blobs`, `gs://co-gcs-replicator` (Replicator's), the output; read-only |
 | Output | `gs://co-gcs-processor/blobs/<sha256>.bin`, write-if-absent, **never deleted** |
 | Service | systemd unit `processor` ([deploy/processor.service](deploy/processor.service)), as user `processor` (no sudo, not in `docker`, no home), from `/srv/processor/live` → `releases/<build>`, a read-only release `scripts/deploy.sh` builds from a commit on `origin/main` (#2). **Never from a checkout**. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 | CI | [.github/workflows/ci.yml](.github/workflows/ci.yml): lint (ruff, shellcheck), then the full suite (an attested PR: integration only, #147) against `valkey:7.2.14`, the broker's, pulled from `mirror.gcr.io`, never anonymously from Docker Hub (#43). Pins, keyless WIF to `co-pypi-reader`, Dependabot (`github-actions` only): [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#ci-pins-and-dependabot); shell lint: [§ Shell lint](docs/DEPENDENCIES.md#shell-lint) |
