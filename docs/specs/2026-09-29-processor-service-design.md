@@ -242,6 +242,18 @@ on `co-processor`.
   - the schema is mirrored by co-core's model, field for field;
   - `scripts/smoke_align.py` runs the transforms on the scratch bus.
 
+**Amended 2026-12-19 (a reader for alignment documents, processor#221):**
+- The Grants table gains a reader of `gs://co-gcs-processor`: Archiver's
+  `archiver-alignment-reader`, `objectViewer`, bucket-level, for the alignment
+  documents its processing requests read (CannObserv/archiver#662). It is its own
+  identity, not the notification composer's `archiver-processor-text-reader`
+  (Section 2). The operator bound it on 2026-12-19 (CannObserv/cli#1558).
+- The table now records `gs://co-gcs-processor` as read on 2026-12-19, after
+  this binding, at etag `CAg=`. Each of the other buckets keeps its own read.
+- No key has been minted, and nothing has read as this identity yet:
+  CannObserv/archiver#662 slice C does both. No behaviour changes, and
+  `processor_version` does not move.
+
 ---
 
 ## Why a new service
@@ -349,12 +361,19 @@ processor-version pin on the command; no job API — the bus is the interface.
 | `co-gcs-processor-writer` | `gs://co-gcs-replicator` | `objectViewer`, bucket-level (Replicator's permanent tier: the analysis copies `audio_features` reads). Done 2026-12-19, the operator's (CannObserv/cli#1558, processor#197). The boot preflight's one-object listing, run as this identity on `co-processor`, passed the same day |
 | Status tenant `co-processor` (production key, `/etc/processor/status-checkin.key`) | Status monitors `co-processor-drift` and `co-processor-live` | check-in only (`POST /api/v1/monitors/{id}/checkin`); Status's operator owns the monitors and their channels (CannObserv/status#24, #35, #39) |
 | Archiver's `archiver-processor-text-reader@co-gcs.iam.gserviceaccount.com` (its notification composer: a size check, a ranged read and a hash check of `blobs/<sha256>.bin`; CannObserv/archiver#367 D4). No binding on `gs://co-gcs-blobs`, read 2026-10-31 | `gs://co-gcs-processor` | `objectViewer`, bucket-level |
+| Archiver's `archiver-alignment-reader@co-gcs.iam.gserviceaccount.com` (reads alignment documents for its processing requests, CannObserv/archiver#662). Its own identity, not the text reader's. Bound 2026-12-19, the operator's (CannObserv/cli#1558). No key yet, and no read proven: both go to Archiver's host with #662 slice C | `gs://co-gcs-processor` | `objectViewer`, bucket-level |
 | Provisioner's `co-gcs-provisioner-reader@co-gcs.iam.gserviceaccount.com` (`provisioner-consumer`, by `LoadCredential=`: the current text by `extracted_fingerprint`; CannObserv/provisioner's spec D6). Bound since Provisioner's go-live, recorded here 2026-10-31 (processor#106) | `gs://co-gcs-processor` | `objectViewer`, bucket-level |
 
-The GCP rows match the buckets' IAM policies as the operator read them on
-2026-10-31 (`gs://co-gcs-processor` etag `CAY=`, `gs://co-gcs-blobs` etag
-`CAk=`; processor#106), less Watcher's `co-gcs-blob-reader` binding, removed
-2026-11-15 (read back on CannObserv/watcher#420, no etag recorded).
+The GCP rows match each bucket's IAM policy as the operator last read it:
+- `gs://co-gcs-processor`: 2026-12-19, after `archiver-alignment-reader`'s
+  binding, at etag `CAg=` (CannObserv/cli#1558, processor#221). It had been read
+  on 2026-10-31 at `CAY=` (processor#106). Watcher's `co-gcs-blob-reader` binding
+  came off between the two reads, on 2026-11-15 (read back on
+  CannObserv/watcher#420, no etag recorded).
+- `gs://co-gcs-blobs`: 2026-10-31, at etag `CAk=` (processor#106).
+- `gs://co-gcs-replicator`: its row's own record (CannObserv/cli#1558,
+  processor#197), with no etag recorded.
+
 `gs://co-gcs-processor` also carries the defaults GCS gives a new bucket, for
 project `co-gcs`: Owner and Editor hold
 `legacyBucketOwner` and `legacyObjectOwner`, Viewer holds `legacyBucketReader`
