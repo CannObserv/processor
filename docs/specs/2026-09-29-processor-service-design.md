@@ -487,7 +487,9 @@ connection. Now, in layers:
    where one real extraction through the contained child fails at boot (the
    canary; CR 1). Since processor#197 the canary also runs `audio_features`
    on 1 s of Opus silence, so numpy and libsndfile are proven inside the
-   allowlist too. Measured there: both load after `contain()`. soundfile 0.14
+   allowlist too. Its failure refuses the start, while the `co-gcs-replicator`
+   preflight only warns: a failing canary is the release's defect, which the
+   deploy's verify rolls back, and a missing grant is the operator's. Measured there: both load after `contain()`. soundfile 0.14
    loads the libsndfile it bundles under `site-packages`, never through
    `find_library` (which would `execve`). Landlock's `EXECUTE` covers `execve`,
    not a library mapped after containment, as lxml's extension modules showed

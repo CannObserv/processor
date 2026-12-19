@@ -200,7 +200,10 @@ async def _run(settings: Settings) -> int:
     # allowlist refusal, or a library outside it. Every command would then crash
     # three times, and the third publishes a terminal extraction_error for a
     # healthy document (spec §4). Prove the child before taking any: each stack it
-    # loads, the extractors and the media transforms' (#197).
+    # loads, the extractors and the media transforms' (#197). A media canary that
+    # fails refuses the start, unlike the permanent store's preflight below: it is
+    # the release's defect, which the deploy's verify rolls back, where a missing
+    # grant is the operator's, outside the release.
     timeouts = settings.transform_timeouts_s()
     for processor, args in (("extract", _CANARY), ("audio_features", _media_canary())):
         canary = await run_in_child(
