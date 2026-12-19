@@ -23,6 +23,7 @@ What the operator set up once, on `co-processor` and around it: grants and crede
 | Status tenant `co-processor`, its production key, and the monitor `co-processor-drift` (`01M4BHMGGTXWQ16J3G5WWDQRYQ`) | `co-status` | CannObserv/status#24 (#35 gate 1), done 2026-10-07 16:02Z |
 | Status key at `/etc/processor/status-checkin.key` (root 600; `processor-drift.service`'s `LoadCredential=`) | this VM | #35 gate 3, [The drift check](MONITORING.md#the-drift-check) |
 | Watcher's reader: `objectViewer` on `co-gcs-processor`, bucket level, for `co-gcs-blob-reader`, the identity Watcher then read `gs://` blobs with | GCP | done 2026-10-02 (in the bucket's IAM policy); Watcher confirmed that identity on watcher#325 the same day ([its answers](https://github.com/CannObserv/watcher/issues/325#issuecomment-5958475061)). **Retired 2026-11-15:** binding removed, account deleted (CannObserv/watcher#420) |
+| Archiver's reader `archiver-alignment-reader`: `objectViewer` on `co-gcs-processor`, bucket level (CannObserv/archiver#662) | GCP | done 2026-12-19 (the operator, CannObserv/cli#1558); key pending archiver#662 slice C, and no read proven until then |
 
 ### Broker credential handoff (hash-only, broker#75 as of 2026-09-30)
 
@@ -80,7 +81,17 @@ gcloud storage buckets add-iam-policy-binding gs://co-gcs-replicator \
   --member="serviceAccount:${SA}" --role=roles/storage.objectViewer
 
 # 4. Retired 2026-11-15: Watcher's reader, co-gcs-blob-reader (granted 2026-10-02,
-#    removed with the account on CannObserv/watcher#420). Re-run nothing here.
+#    removed with the account on CannObserv/watcher#420). Re-run nothing for it.
+# Since CannObserv/cli#1558 (the operator's): Archiver's alignment-document reader,
+# bucket level. No key is minted here: it goes to Archiver's host with
+# CannObserv/archiver#662 slice C, never to co-processor.
+# The account and binding match cli#1558's read-back; the display name is this
+# record's, not read back.
+gcloud iam service-accounts create archiver-alignment-reader --project="$PROJECT" \
+  --display-name="Archiver: read alignment documents (cli#1558, archiver#662)"
+gcloud storage buckets add-iam-policy-binding gs://co-gcs-processor \
+  --member="serviceAccount:archiver-alignment-reader@${PROJECT}.iam.gserviceaccount.com" \
+  --role=roles/storage.objectViewer
 
 # 5. The key, straight onto co-processor over SSH stdin, never left on disk here.
 (
