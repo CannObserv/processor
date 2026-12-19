@@ -85,6 +85,8 @@ gcloud storage buckets add-iam-policy-binding gs://co-gcs-replicator \
 # Since CannObserv/cli#1558 (the operator's): Archiver's alignment-document reader,
 # bucket level. No key is minted here: it goes to Archiver's host with
 # CannObserv/archiver#662 slice C, never to co-processor.
+# The account and binding match cli#1558's read-back; the display name is this
+# record's, not read back.
 gcloud iam service-accounts create archiver-alignment-reader --project="$PROJECT" \
   --display-name="Archiver: read alignment documents (cli#1558, archiver#662)"
 gcloud storage buckets add-iam-policy-binding gs://co-gcs-processor \
