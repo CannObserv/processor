@@ -213,7 +213,7 @@ on `co-processor`.
   - `co-gcs-blobs`, as before;
   - `co-gcs-replicator`, Replicator's permanent tier, where the analysis copies
     live. It is new, and its reader grant is the operator's
-    (CannObserv/cli#1558);
+    (CannObserv/cli#1558, granted 2026-12-19);
   - `co-gcs-processor`, Processor's own output store, where `align`'s envelopes
     live.
 
@@ -346,7 +346,7 @@ processor-version pin on the command; no job API — the bus is the interface.
 | ACL user `processor` | `content.process.dlq` | selector `(+xdel ~content.process.dlq)` |
 | `co-gcs-processor-writer` | `gs://co-gcs-processor` | `objectCreator` + `objectViewer`; **no delete** — append-only, never deleted |
 | `co-gcs-processor-writer` | `gs://co-gcs-blobs` | `objectViewer` (Replicator's raw blobs — the input) |
-| `co-gcs-processor-writer` | `gs://co-gcs-replicator` | `objectViewer`, bucket-level (Replicator's permanent tier: the analysis copies `audio_features` reads). **Pending**, the operator's (CannObserv/cli#1558, processor#197) |
+| `co-gcs-processor-writer` | `gs://co-gcs-replicator` | `objectViewer`, bucket-level (Replicator's permanent tier: the analysis copies `audio_features` reads). Done 2026-12-19, the operator's (CannObserv/cli#1558, processor#197). The boot preflight's one-object listing, run as this identity on `co-processor`, passed the same day |
 | Status tenant `co-processor` (production key, `/etc/processor/status-checkin.key`) | Status monitors `co-processor-drift` and `co-processor-live` | check-in only (`POST /api/v1/monitors/{id}/checkin`); Status's operator owns the monitors and their channels (CannObserv/status#24, #35, #39) |
 | Archiver's `archiver-processor-text-reader@co-gcs.iam.gserviceaccount.com` (its notification composer: a size check, a ranged read and a hash check of `blobs/<sha256>.bin`; CannObserv/archiver#367 D4). No binding on `gs://co-gcs-blobs`, read 2026-10-31 | `gs://co-gcs-processor` | `objectViewer`, bucket-level |
 | Provisioner's `co-gcs-provisioner-reader@co-gcs.iam.gserviceaccount.com` (`provisioner-consumer`, by `LoadCredential=`: the current text by `extracted_fingerprint`; CannObserv/provisioner's spec D6). Bound since Provisioner's go-live, recorded here 2026-10-31 (processor#106) | `gs://co-gcs-processor` | `objectViewer`, bucket-level |
@@ -627,8 +627,9 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
     That needs a lower throttle, or co-core bounding the full-search fallback.
   - **An unmatched `align` longer than 240 s** fails terminally after three
     timeouts: an `extraction_error` that the issuer reads as "no alignment".
-- **The permanent store's grant** (amended 2026-12-18). Until
-  `co-gcs-replicator` grants `objectViewer` (CannObserv/cli#1558):
+- **The permanent store's grant** (amended 2026-12-18). Without
+  `objectViewer` on `co-gcs-replicator` (CannObserv/cli#1558; granted
+  2026-12-19, and the rule still holds if it is ever withdrawn):
   - an `audio_features` read gets 403. That is transient (the GCS row above),
     so the command stays pending and runs once the grant lands;
   - the boot preflight of that store warns rather than refusing to start, so
