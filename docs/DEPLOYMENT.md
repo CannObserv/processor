@@ -96,7 +96,7 @@ A signal to the script alone, not its process group, waits for the step in hand:
 | `PROCESSOR_DEPLOY_CI_WAIT_SECONDS` | `600` | how long to wait for a pending CI run |
 | `PROCESSOR_DEPLOY_CI_POLL_SECONDS` | `30` | how often to ask while waiting |
 
-A stop mid-reclaim finishes the command in hand and leaves the rest pending. A command killed mid-flight stays pending, and the reclaim re-runs it after `reclaim_min_idle_ms`. That includes a stop during a GCS outage: the library's retries can push one command to about 435 s, past `TimeoutStopSec`, so systemd SIGKILLs it. That is safe (nothing was acked) and deliberate (a deploy never hangs for minutes).
+A stop mid-reclaim finishes the command in hand and leaves the rest pending. A command killed mid-flight stays pending, and the reclaim re-runs it after `reclaim_min_idle_ms`. That includes two stops that run past `TimeoutStopSec`, so systemd SIGKILLs the command: one during an `align`, whose own timeout is 240 s (#197), and one during a GCS outage, whose library retries can push one command to about 435 s. That is safe (nothing was acked) and deliberate (a deploy never hangs for minutes).
 
 ### The CI gate
 
