@@ -403,7 +403,8 @@ and Provisioner read every prefix, and both read `blobs/` today. A later
 processor whose output either must not read gets its own prefix then, and the
 split names, for each of the two, whether its grant narrows to `blobs/`. The
 envelopes and alignment documents (processor#197) go to `blobs/` too. Archiver
-reads its alignment documents there. Neither reader is harmed by the other's
+reads its alignment documents there, as `archiver-alignment-reader`
+(processor#221). Neither reader is harmed by the other's
 objects, so no split.
 
 ## Section 3 — runtime and code structure
