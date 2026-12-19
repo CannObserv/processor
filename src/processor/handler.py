@@ -1,6 +1,6 @@
 """One ``content.process`` command → at most one ``content.derived`` fact (spec §3, §4).
 
-Route → validate and read the input → extract in the child → store → publish. The
+Route → validate and read the inputs → transform in the child → store → publish. The
 handler decides; the consumer loop acts on the returned ``Disposition``:
 
 - ``ack`` — a fact was published (complete, or a terminal failure).
@@ -18,6 +18,14 @@ handler decides; the consumer loop acts on the returned ``Disposition``:
 
 A download that fails its checksum (``DataCorruption``) is ``input_unreadable``.
 
+**Inputs (#197).** The command's input and each of its ``extra_inputs`` (one for
+``align``, none otherwise, as the registry says) are read alike: a valid bare-hex
+digest, a URI equal to one allowlisted store's ``uri_for(digest)`` (the input store,
+Replicator's permanent tier, or Processor's own output store; cannobserv#861), the
+bytes re-hashed. An extra input's failure says so in its ``detail``. Each transform
+runs under its own timeout, and its output's media type is the registry's, by
+processor, never the child's.
+
 Order is store → publish → ack. A publish failure after a store leaves the entry
 pending; the re-run finds the object already stored (write-if-absent) and publishes.
 The store goes through ``store_reporting`` (cannobserv#530, #140), and the outcome
@@ -30,7 +38,7 @@ branch: each backend is exact one way only (GCS's ``True``, the filesystem's
 import asyncio
 import hashlib
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
@@ -38,7 +46,6 @@ from typing import Literal
 from co_core.effects.bus import BusMessage, BusPublish
 from co_core.pure.adapters.bus.envelope import to_wire
 from co_core.pure.adapters.bus.streams import CONTENT_DERIVED
-from co_core.pure.extract.canonical import CANONICAL_TEXT_MEDIA_TYPE
 from co_core.pure.models.changes import (
     ContentProcessCommand,
     ProcessingCompleteEmit,
@@ -52,8 +59,7 @@ from google.cloud.storage.exceptions import DataCorruption
 from processor._contain import Containment
 from processor.child import ChildResult, transform_target
 from processor.errors import is_transient
-from processor.processors import TRANSFORMS
-from processor.processors.extract import ExtractOutcome
+from processor.processors import TRANSFORMS, Transform
 from processor.stores import Stores
 
 Action = Literal["ack", "dead_letter", "leave_pending", "strike"]
@@ -72,9 +78,10 @@ class Disposition:
     info_source_id: str | None = None
     timings: dict[str, float] = field(default_factory=dict)
     # What the command read and published, in wire form (#26): ``input_digest`` once
-    # valid; from a complete fact, ``output_digest`` (absent when empty),
-    # ``output_size_bytes``, ``empty`` and ``processor_version``; and from the store,
-    # ``output_created`` (absent when empty: nothing stored; #140).
+    # valid, and ``extra_input_digests`` once all are (#197); from a complete fact,
+    # ``output_digest`` (absent when empty), ``output_size_bytes``, ``empty`` and
+    # ``processor_version``; and from the store, ``output_created`` (absent when
+    # empty: nothing stored; #140).
     log_fields: dict[str, object] = field(default_factory=dict)
 
 
@@ -86,7 +93,7 @@ class Deps:
     publish: Callable[[BusPublish], Awaitable[object]]
     run_child: Callable[..., Awaitable[ChildResult]]
     clock: Callable[[], datetime]
-    extraction_timeout_s: float
+    timeouts_s: Mapping[str, float]  # by command.processor (#197)
     rlimit_as_bytes: int
     max_attempts: int
     containment: Containment
@@ -183,16 +190,26 @@ async def handle(message: BusMessage, *, attempt: int, deps: Deps) -> Dispositio
     return Disposition("ack", reason, detail, timings=timer.total(), log_fields=log_fields, **ids)
 
 
-def input_log_fields(command: ContentProcessCommand) -> dict[str, str]:
+def input_log_fields(command: ContentProcessCommand) -> dict[str, object]:
     """``input_digest`` for an outcome record, once it is a valid fingerprint (#26).
 
     Before validation it is untrusted input. A malformed one is left out, and its
-    ``invalid_input`` record's ``detail`` quotes it.
+    ``invalid_input`` record's ``detail`` quotes it. ``extra_input_digests`` likewise,
+    only when every one is valid (#197).
     """
+    fields: dict[str, object] = {}
     try:
-        return {"input_digest": validate_fingerprint(command.input_digest)}
+        fields["input_digest"] = validate_fingerprint(command.input_digest)
     except ValueError:
-        return {}
+        pass
+    if command.extra_inputs:
+        try:
+            fields["extra_input_digests"] = [
+                validate_fingerprint(extra.digest) for extra in command.extra_inputs
+            ]
+        except ValueError:
+            pass
+    return fields
 
 
 def _output_log_fields(fact: ProcessingCompleteEmit, created: bool | None) -> dict[str, object]:
@@ -218,33 +235,56 @@ async def _derive(
     transform = TRANSFORMS.get(command.processor)
     if transform is None:
         raise _Terminal("unsupported_processor", f"no transform named {command.processor!r}")
-
-    raw = await _read_input(command, deps, timer)
+    if len(command.extra_inputs) != transform.extra_inputs:
+        raise _Terminal(
+            "invalid_input",
+            f"processor {command.processor!r} takes {transform.extra_inputs} extra_inputs, "
+            f"got {len(command.extra_inputs)}",
+        )
 
     since = time.monotonic()
+    raw = await _read_input(command.input_uri, command.input_digest, deps, "input")
+    extras = [
+        await _read_input(extra.uri, extra.digest, deps, f"extra input {i}")
+        for i, extra in enumerate(command.extra_inputs)
+    ]
+    since = timer.lap("read_ms", since)
+
     result = await deps.run_child(
-        transform_target(transform),
-        (raw, command.media_type, command.source_spec),
-        timeout_s=deps.extraction_timeout_s,
+        transform_target(transform.fn),
+        (raw, command.media_type, command.source_spec, *extras),
+        timeout_s=deps.timeouts_s[command.processor],
         rlimit_as_bytes=deps.rlimit_as_bytes,
         containment=deps.containment,
     )
+    # "extract_ms" for every transform: the child's time (a log field since #26).
     since = timer.lap("extract_ms", since)
     if result.kind == "raised":
         raise _Terminal("extraction_error", result.detail)
     if result.kind != "ok":
         raise _Strike(f"child {result.kind}: {result.detail}")
-    outcome: ExtractOutcome = result.value
-    if not isinstance(outcome, ExtractOutcome):
-        raise _Strike(f"child returned {type(outcome).__name__}, not ExtractOutcome")
+    outcome = result.value
+    if not isinstance(outcome, transform.outcome):
+        raise _Strike(f"child returned {type(outcome).__name__}, not {transform.outcome.__name__}")
+    return await _publishable(command, transform, outcome, deps, timer, since)
 
+
+async def _publishable(
+    command: ContentProcessCommand,
+    transform: Transform,
+    outcome: object,
+    deps: Deps,
+    timer: _Timer,
+    since: float,
+) -> tuple[ProcessingCompleteEmit, bool | None]:
+    # Store (unless empty), then the fact. The media type is the registry's.
     output_uri = created = None
     if not outcome.empty:
         stored = await asyncio.to_thread(
             deps.stores.output.store_reporting,
-            outcome.text,
+            outcome.output,
             bare_sha256(outcome.output_digest),
-            CANONICAL_TEXT_MEDIA_TYPE,
+            transform.output_media_type,
         )
         output_uri, created = stored.uri, stored.created
     timer.lap("store_ms", since)
@@ -256,8 +296,8 @@ async def _derive(
         empty=outcome.empty,
         output_digest=outcome.output_digest,
         output_uri=output_uri,
-        output_size_bytes=len(outcome.text),
-        output_media_type=CANONICAL_TEXT_MEDIA_TYPE,
+        output_size_bytes=len(outcome.output),
+        output_media_type=transform.output_media_type,
         spec_fingerprint=outcome.spec_fingerprint,
         spec_schema_version=outcome.spec_schema_version,
         processor_version=outcome.processor_version,
@@ -265,30 +305,30 @@ async def _derive(
     return fact, created
 
 
-async def _read_input(command: ContentProcessCommand, deps: Deps, timer: _Timer) -> bytes:
-    since = time.monotonic()
+async def _read_input(uri: str, digest: str, deps: Deps, which: str) -> bytes:
+    """One input's bytes: a valid digest, an allowlisted store's URI, re-hashed."""
     try:
-        digest = validate_fingerprint(command.input_digest)
+        digest = validate_fingerprint(digest)
     except ValueError as exc:
-        raise _Terminal("invalid_input", str(exc)) from exc
-    store = deps.stores.input
-    # Resolved by digest, never by treating input_uri as a path (cannobserv#486).
-    if command.input_uri != store.uri_for(digest):
-        raise _Terminal(
-            "invalid_input", f"input_uri {command.input_uri!r} is not this input store's"
-        )
+        raise _Terminal("invalid_input", f"{which}: {exc}") from exc
+    # Resolved by digest, never by treating the URI as a path (cannobserv#486); the URI
+    # only selects the store (cannobserv#861).
+    store = next((s for s in deps.stores.readable if s.uri_for(digest) == uri), None)
+    if store is None:
+        raise _Terminal("invalid_input", f"{which}: uri {uri!r} is not an allowed store's")
     try:
         raw = await asyncio.to_thread(store.open, digest)
     except FileNotFoundError as exc:
-        raise _Terminal("input_unreadable", f"no blob for {digest}") from exc
+        raise _Terminal("input_unreadable", f"{which}: no blob for {digest}") from exc
     except DataCorruption as exc:
         # The storage read failed its checksum, not the document: Watcher's re-fetch
         # rewrites a temp blob that really is corrupt, and is cheap if it was in transit.
-        raise _Terminal("input_unreadable", f"checksum mismatch on download: {exc}") from exc
-    timer.lap("read_ms", since)
+        raise _Terminal(
+            "input_unreadable", f"{which}: checksum mismatch on download: {exc}"
+        ) from exc
     actual = hashlib.sha256(raw).hexdigest()
     if actual != digest:
-        raise _Terminal("input_digest_mismatch", f"bytes hash to {actual}")
+        raise _Terminal("input_digest_mismatch", f"{which}: bytes hash to {actual}")
     return raw
 
 

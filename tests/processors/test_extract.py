@@ -17,6 +17,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 import pytest
+from co_core.pure.extract.canonical import CANONICAL_TEXT_MEDIA_TYPE
 from co_core.pure.extract.dispatch import EXTRACTOR_BY_ESSENCE
 from co_core.pure.extract.errors import UnsupportedExtractionError
 
@@ -250,7 +251,9 @@ def test_no_io(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_registry_routes_extract() -> None:
-    assert TRANSFORMS == {"extract": extract}
+    entry = TRANSFORMS["extract"]
+    assert (entry.fn, entry.outcome, entry.extra_inputs) == (extract, ExtractOutcome, 0)
+    assert entry.output_media_type == CANONICAL_TEXT_MEDIA_TYPE
 
 
 def _real_raw(item: dict) -> bytes:

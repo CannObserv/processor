@@ -1,0 +1,53 @@
+{
+  "align_algorithm_version": 1,
+  "co_core": "0.54.10",
+  "features_algorithm_version": 1,
+  "generated_by": "scripts/gen_align_goldens.py (co-core's align API, direct; #197)",
+  "host": "co-processor",
+  "inputs_from": "cannobserv tests/co_core/pure/align/fixtures at v0.54.10, verbatim",
+  "numpy": "2.5.5",
+  "sha256": {
+    "alignment.json": "3b32c49722197bd9b055a346459c62ef281430f0508dabc0d40885bf9a2af97d",
+    "reference.envelope": "e4831b6450c8765702e414e90a8f7e1c34a7bf2abf24b55b73d2acc5eeda70e1",
+    "reference.opus": "1e533b2db8ad6ba2c1a5dd6fb590ce118ddcf573455f6a922d2d4316e737a6f9",
+    "reference_aac.envelope": "6947198ef49bf369d71c3364af4871a1dd614b739c169c0e206d9b41624fd477",
+    "reference_aac.opus": "d2f2bb57f31280ef4227a0e56e78d1b5de3e02b44661bde4329b280d72f7c947"
+  },
+  "soundfile": "0.14.0",
+  "spec": {
+    "algorithm_version": 1,
+    "boundary_span_ms": 30000,
+    "hop_ms": 2500,
+    "max_mad_ms": 20,
+    "min_agreeing": 3,
+    "min_agreeing_pct": 60,
+    "min_similarity_pct": 50,
+    "segments": [
+      {
+        "end_us": 60000000,
+        "key": "s1",
+        "start_us": 5000000
+      },
+      {
+        "end_us": 120000000,
+        "key": "s2",
+        "start_us": 60000000
+      },
+      {
+        "end_us": 180000000,
+        "key": "s3",
+        "start_us": 120000000
+      },
+      {
+        "end_us": 235000000,
+        "key": "s4",
+        "start_us": 180000000
+      }
+    ],
+    "short_hop_ms": 1250,
+    "short_window_ms": 5000,
+    "tolerance_ms": 50,
+    "track_radius_ms": 30000,
+    "window_ms": 10000
+  }
+}

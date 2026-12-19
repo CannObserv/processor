@@ -256,7 +256,7 @@ def test_a_store_preflight_failure_exits_1_inside_the_units_restart_budget(
         def preflight(self) -> None:
             raise socket.gaierror(-3, "Temporary failure in name resolution")
 
-    stores = SimpleNamespace(input=Unresolved(), output=Unresolved())
+    stores = SimpleNamespace(input=Unresolved(), output=Unresolved(), permanent=Unresolved())
     monkeypatch.setattr("processor.__main__.build_stores", lambda settings: stores)
     assert main(["run"]) == 1
     records = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
@@ -372,5 +372,73 @@ def test_the_canary_is_one_real_contained_extraction(env, monkeypatch) -> None:
     monkeypatch.setattr("processor.__main__.run_in_child", recording_child)
     monkeypatch.setattr("processor.__main__.build_stores", stop)
     assert main(["run"]) == 1
-    (result,) = results
-    assert result.kind == "ok" and not result.value.empty
+    # Both stacks (#197): the extractors, then numpy and libsndfile on 1 s of Opus.
+    extraction, features = results
+    assert extraction.kind == "ok" and not extraction.value.empty
+    assert features.kind == "ok", features.detail
+    assert features.value.output.startswith(b"COEV")
+
+
+def test_run_refuses_to_start_when_the_media_canary_fails(env, monkeypatch, capsys) -> None:
+    # A child that can't load numpy or libsndfile would crash every media command
+    # three times, then publish a terminal extraction_error for healthy media (#197).
+    seen: list[dict] = []
+
+    async def media_broken(target, args, **kwargs) -> ChildResult:
+        seen.append({"target": target, **kwargs})
+        if target.endswith(":extract"):
+            return await run_in_child(target, args, **kwargs)
+        return ChildResult(kind="crashed", detail="exit status 1: ImportError: libsndfile")
+
+    def never(settings):
+        raise AssertionError("the stores were built after a failed canary")
+
+    monkeypatch.setattr("processor.__main__.run_in_child", media_broken)
+    monkeypatch.setattr("processor.__main__.build_stores", never)
+    assert main(["run"]) == 1
+    (record,) = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+    assert (record["level"], record["message"]) == ("ERROR", "child canary failed")
+    assert record["processor"] == "audio_features" and "libsndfile" in record["detail"]
+    assert [c["target"] for c in seen] == [
+        "processor.processors.extract:extract",
+        "processor.processors.align:audio_features",
+    ]
+    assert seen[1]["timeout_s"] == Settings().audio_features_timeout_s
+    assert seen[1]["containment"] == env["CO_PROCESSOR_CHILD_CONTAINMENT"]
+
+
+def test_the_permanent_stores_preflight_warns_and_never_stops_the_service(
+    env, monkeypatch, capsys
+) -> None:
+    # Until its grant lands (CannObserv/cli#1558), co-gcs-replicator answers 403. That
+    # must not stop Watcher's extraction: a media command's read is transient and waits
+    # for the grant (#197). The other stores still refuse boot.
+    from google.api_core import exceptions as gapi
+
+    class Ok:
+        def preflight(self) -> None:
+            pass
+
+    class Refused:
+        def preflight(self) -> None:
+            raise gapi.Forbidden("403 co-gcs-processor-writer lacks storage.objects.list")
+
+    built = SimpleNamespace(input=Ok(), output=Ok(), permanent=Refused())
+
+    def build(settings):
+        return built
+
+    class Past(Exception):
+        pass
+
+    def bus(settings):
+        raise Past("past the preflight")
+
+    monkeypatch.setattr("processor.__main__.build_stores", build)
+    monkeypatch.setattr("processor.__main__._bus", bus)
+    with pytest.raises(Past):
+        main(["run"])
+    records = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+    (warning,) = [r for r in records if r["level"] == "WARNING"]
+    assert warning["message"].startswith("permanent store preflight failed")
+    assert "403" in warning["error"]

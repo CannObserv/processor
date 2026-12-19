@@ -5,6 +5,7 @@
 import argparse
 import asyncio
 import contextlib
+import io
 import json
 import logging
 import signal
@@ -12,7 +13,10 @@ import sys
 from datetime import UTC, datetime
 from functools import partial
 
+import numpy as np
+import soundfile as sf
 from co_core.pure.adapters.bus.streams import CONTENT_PROCESS
+from co_core.pure.align import ANALYSIS_AUDIO_MEDIA_TYPE, ANALYSIS_SAMPLE_RATE
 from co_core_aio.bus import AsyncBusPublisher
 from pydantic import ValidationError
 from redis.asyncio import Redis
@@ -40,6 +44,19 @@ _CANARY = (
     "text/html",
     {"extraction": {"algorithm": "full_page"}},
 )
+
+
+def _media_canary() -> tuple:
+    """``audio_features``' args for 1 s of Opus silence, written here by libsndfile.
+
+    The media stack (numpy, the libsndfile soundfile bundles) loads inside the child's
+    allowlist too (#197). Not byte-stable (Ogg picks a serial), which a canary needs
+    no more than it needs a golden.
+    """
+    buffer = io.BytesIO()
+    silence = np.zeros(ANALYSIS_SAMPLE_RATE, dtype="float32")
+    sf.write(buffer, silence, ANALYSIS_SAMPLE_RATE, format="OGG", subtype="OPUS")
+    return (buffer.getvalue(), ANALYSIS_AUDIO_MEDIA_TYPE, {})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -182,24 +199,31 @@ async def _run(settings: Settings) -> int:
     # The ABI check cannot see a child that fails for any other reason: an
     # allowlist refusal, or a library outside it. Every command would then crash
     # three times, and the third publishes a terminal extraction_error for a
-    # healthy document (spec §4). Prove the child before taking any.
-    canary = await run_in_child(
-        transform_target(TRANSFORMS["extract"]),
-        _CANARY,
-        timeout_s=settings.extraction_timeout_s,
-        rlimit_as_bytes=settings.rlimit_as_bytes,
-        containment=settings.child_containment,
-    )
-    if canary.kind != "ok":
-        logger.error(
-            "child canary failed",
-            extra={
-                "kind": canary.kind,
-                "detail": canary.detail,
-                "child_containment": settings.child_containment,
-            },
+    # healthy document (spec §4). Prove the child before taking any: each stack it
+    # loads, the extractors and the media transforms' (#197). A media canary that
+    # fails refuses the start, unlike the permanent store's preflight below: it is
+    # the release's defect, which the deploy's verify rolls back, where a missing
+    # grant is the operator's, outside the release.
+    timeouts = settings.transform_timeouts_s()
+    for processor, args in (("extract", _CANARY), ("audio_features", _media_canary())):
+        canary = await run_in_child(
+            transform_target(TRANSFORMS[processor].fn),
+            args,
+            timeout_s=timeouts[processor],
+            rlimit_as_bytes=settings.rlimit_as_bytes,
+            containment=settings.child_containment,
         )
-        return 1
+        if canary.kind != "ok":
+            logger.error(
+                "child canary failed",
+                extra={
+                    "processor": processor,
+                    "kind": canary.kind,
+                    "detail": canary.detail,
+                    "child_containment": settings.child_containment,
+                },
+            )
+            return 1
 
     try:
         stores = await asyncio.to_thread(build_stores, settings)
@@ -208,6 +232,17 @@ async def _run(settings: Settings) -> int:
     except Exception:
         logger.exception("store preflight failed; exiting for systemd to restart")
         return 1
+    # Replicator's permanent tier serves only Archiver's media commands, so its
+    # preflight warns: Watcher's extraction never waits on a media grant. Until the
+    # grant lands, a media read is refused (403, transient) and waits for it (#197).
+    if stores.permanent is not None:
+        try:
+            await asyncio.to_thread(stores.permanent.preflight)
+        except Exception as exc:
+            logger.warning(
+                "permanent store preflight failed; media commands wait until it reads",
+                extra={"error": f"{type(exc).__name__}: {exc}"},
+            )
 
     client = _bus(settings)
     deps = Deps(
@@ -215,7 +250,7 @@ async def _run(settings: Settings) -> int:
         publish=AsyncBusPublisher(client).execute,
         run_child=run_in_child,
         clock=lambda: datetime.now(UTC),
-        extraction_timeout_s=settings.extraction_timeout_s,
+        timeouts_s=timeouts,
         rlimit_as_bytes=settings.rlimit_as_bytes,
         max_attempts=settings.max_attempts,
         containment=settings.child_containment,

@@ -196,6 +196,52 @@ on `co-processor`.
 - The scratch bus on `co-processor` is `valkey-server` 7.2.14, and CI's service
   image is `mirror.gcr.io/valkey/valkey:7.2.14` (Section 8).
 
+**Amended 2026-12-18 (the media transforms, processor#197):**
+- Archiver becomes a second issuer (CannObserv/cannobserv#861, for
+  CannObserv/cli#1175). It issues two new processors, which wrap
+  `co_core.pure.align` as `extract` wraps `co_core.pure.extract` (D1, Sections 1
+  and 3):
+  - `audio_features` turns an analysis copy into its speech envelope;
+  - `align` turns two envelopes and the Segment spans into an alignment document.
+    Processor owns that document's JSON Schema, `docs/schemas/alignment/1.json`.
+- The pin moves from 0.51.1 to **0.54.10**, with co-core's `align` extra (numpy,
+  soundfile). `co_core.pure.extract` is byte-identical, so `extract` facts report
+  `0.54.10+4` and no golden moved. The `content.process` models gain
+  `extra_inputs` and the processor values, additively: coordinated with Watcher on
+  CannObserv/watcher#504 (D5, Section 5).
+- **Inputs come from an allowlist of stores** (Section 2):
+  - `co-gcs-blobs`, as before;
+  - `co-gcs-replicator`, Replicator's permanent tier, where the analysis copies
+    live. It is new, and its reader grant is the operator's
+    (CannObserv/cli#1558);
+  - `co-gcs-processor`, Processor's own output store, where `align`'s envelopes
+    live.
+
+  The command's input and each of its extra inputs are read alike (Sections 3
+  and 4).
+- **Each transform has its own timeout:** `extract` and `audio_features` 120 s,
+  `align` 240 s. They are bounded by Watcher's 1,800 s line at Archiver's throttle
+  (Section 4).
+- **Each output's media type comes from the registry,** by processor, never from
+  the child.
+- **The spec is checked.** A spec the model refuses, or one naming an
+  `algorithm_version` co-core doesn't run, is a terminal `extraction_error`
+  (Section 4).
+- **At boot:**
+  - the child canary also runs `audio_features`;
+  - the `co-gcs-replicator` preflight warns rather than refusing to start
+    (Section 3).
+- **Containment holds for the new transforms,** measured on `co-processor`:
+  - numpy, and the libsndfile soundfile bundles, load inside the allowlist after
+    `contain()`;
+  - Landlock's `EXECUTE` covers `execve` only;
+  - lxml's extension modules already proved the path in production.
+- **Tests** (Section 7):
+  - the media goldens come from co-core directly, with byte pins on
+    `co-processor`;
+  - the schema is mirrored by co-core's model, field for field;
+  - `scripts/smoke_align.py` runs the transforms on the scratch bus.
+
 ---
 
 ## Why a new service
@@ -234,11 +280,11 @@ state and UI it should not have).
 
 | # | Decision |
 |---|---|
-| D1 | The service is **Processor**: repo `CannObserv/processor`, VM `co-processor`. `command.processor` names a transform *within* it (`"extract"` in v1). |
+| D1 | The service is **Processor**: repo `CannObserv/processor`, VM `co-processor`. `command.processor` names a transform *within* it (`"extract"` in v1; since processor#197 also Archiver's `"audio_features"` and `"align"`). |
 | D2 | **Headless and stateless in v1**: no UI, no database. Idempotency is the write-if-absent store; correlation and dedupe are the issuer's (by `command_id`). |
 | D3 | **Own identities**: broker ACL user, GCS service account, bucket, tailnet tag. Observo's broker#62 `observo` user is stripped. |
 | D4 | **Own bucket** `gs://co-gcs-processor`, derived outputs only, so each reader's grant is a plain bucket-level `objectViewer`. *Amended 2026-11-15 (processor#130): was "Watcher's read grant"; Watcher's reader retired on watcher#420.* |
-| D5 | **co-core pinned exactly; Processor owns the pin** (0.51.1 today, processor#140). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives Watcher notice whenever `processor_version` moves**, because Watcher re-baselines on it. Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
+| D5 | **co-core pinned exactly; Processor owns the pin** (0.54.10 today, processor#197). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives Watcher notice whenever `processor_version` moves**, because Watcher re-baselines on it. Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
 | D6 | **Extraction runs in a killable child process** with a timeout and an address-space limit, never a thread. |
 | D7 | Broker `NOPERM` and `OOM` are **transient**; a reclaim **re-runs** the extraction (no dedupe key). |
 | D8 | **v1 scope is #629's requirements only.** |
@@ -265,6 +311,10 @@ bytes (Replicator), change detection and diffing (Watcher), the durable registry
 `blobs/` with their own `objectViewer` (Section 2).
 
 **v1:** Watcher's text extraction — #629's requirements 1–7 as amended here.
+**Since processor#197:** Archiver's media transforms for offset calibration
+(CannObserv/cli#1175): `audio_features` (an analysis copy to its envelope) and
+`align` (two envelopes and Segment spans to an alignment document). Interpreting
+the document, break attribution and the writes stay with the issuers.
 **Later, each its own spec:** agenda adapters; Observo as an issuer; migrating
 Observo's #488 `asset` Jobs; the cohort observability plane.
 
@@ -277,7 +327,7 @@ processor-version pin on the command; no job API — the bus is the interface.
 | Thing | Value |
 |---|---|
 | Repo | `CannObserv/processor` — Python 3.12, uv, hatchling src layout |
-| Dependencies | `co-core[extract]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.51.1` (Section 5), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
+| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.54.10` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
 | CI | the index's token minted through WIF as `co-pypi-reader` (org var `GCP_WIF_PROVIDER`), as in the other cohort repos (amended 2026-11-06, #121) |
 | VM | exe.dev `co-processor`, 8 GB, default `exeuntu` image, tag `processor` |
 | Service | systemd unit `processor`: `MemoryMax` below VM RAM, `Restart=on-failure`, `OOMPolicy=continue` (Section 4). Runs as its own user `processor` (no sudo, not in `docker`, no home), from a read-only release at `/srv/processor/live` that `scripts/deploy.sh` builds from a commit on `origin/main` (amended 2026-10-06, #2: the cohort's release standard, broker#22 / status#9) |
@@ -296,6 +346,7 @@ processor-version pin on the command; no job API — the bus is the interface.
 | ACL user `processor` | `content.process.dlq` | selector `(+xdel ~content.process.dlq)` |
 | `co-gcs-processor-writer` | `gs://co-gcs-processor` | `objectCreator` + `objectViewer`; **no delete** — append-only, never deleted |
 | `co-gcs-processor-writer` | `gs://co-gcs-blobs` | `objectViewer` (Replicator's raw blobs — the input) |
+| `co-gcs-processor-writer` | `gs://co-gcs-replicator` | `objectViewer`, bucket-level (Replicator's permanent tier: the analysis copies `audio_features` reads). **Pending**, the operator's (CannObserv/cli#1558, processor#197) |
 | Status tenant `co-processor` (production key, `/etc/processor/status-checkin.key`) | Status monitors `co-processor-drift` and `co-processor-live` | check-in only (`POST /api/v1/monitors/{id}/checkin`); Status's operator owns the monitors and their channels (CannObserv/status#24, #35, #39) |
 | Archiver's `archiver-processor-text-reader@co-gcs.iam.gserviceaccount.com` (its notification composer: a size check, a ranged read and a hash check of `blobs/<sha256>.bin`; CannObserv/archiver#367 D4). No binding on `gs://co-gcs-blobs`, read 2026-10-31 | `gs://co-gcs-processor` | `objectViewer`, bucket-level |
 | Provisioner's `co-gcs-provisioner-reader@co-gcs.iam.gserviceaccount.com` (`provisioner-consumer`, by `LoadCredential=`: the current text by `extracted_fingerprint`; CannObserv/provisioner's spec D6). Bound since Provisioner's go-live, recorded here 2026-10-31 (processor#106) | `gs://co-gcs-processor` | `objectViewer`, bucket-level |
@@ -315,12 +366,26 @@ keeps no Redis keys (idempotency is the content-addressed store). A command the
 consumer needs but lacks surfaces as `NOPERM`; `ACL LOG` on the broker names it,
 and the broker widens grants live.
 
+**The read allowlist** (processor#197; cannobserv#861 leaves it to the
+processor):
+- `co-gcs-blobs`;
+- `co-gcs-replicator`, prefix `blobs` (`CO_PROCESSOR_PERMANENT_BUCKET` /
+  `_PREFIX`);
+- `co-gcs-processor` itself, whose envelopes `align` reads back.
+
+A command's `input_uri`, and each extra input's `uri`, must equal one of these
+stores' `uri_for(digest)`. One allowlist serves every processor, as the contract
+has it: each read is by digest and re-hashed, so a cross-store read is harmless.
+
 Bucket: uniform bucket-level access, public access prevention, no lifecycle
 rules, key scheme `blobs/<sha256>.bin` (co-core's cohort scheme,
 `DEFAULT_PREFIX = "blobs"`). Every reader's grant is bucket-level, so Archiver
 and Provisioner read every prefix, and both read `blobs/` today. A later
 processor whose output either must not read gets its own prefix then, and the
-split names, for each of the two, whether its grant narrows to `blobs/`.
+split names, for each of the two, whether its grant narrows to `blobs/`. The
+envelopes and alignment documents (processor#197) go to `blobs/` too. Archiver
+reads its alignment documents there. Neither reader is harmed by the other's
+objects, so no split.
 
 ## Section 3 — runtime and code structure
 
@@ -334,12 +399,17 @@ Serial: one command at a time.
 1. **Decode** — `from_wire(fields, topic=CONTENT_PROCESS, message_id=…)` into the
    canonical `ContentProcessCommand` (its `processor` is `str`, so an unknown
    processor decodes and can be refused). Undecodable → DLQ.
-2. **Route** — `command.processor` through a small registry; only `"extract"`.
-3. **Read input** — `validate_fingerprint(command.input_digest)` (bare hex).
-   `input_uri` must equal the input store's `uri_for(input_digest)`, else
-   `invalid_input`; never resolve `input_uri` as a path. Read with the input
-   store's `open(input_digest)`; re-hash the bytes and compare to
-   `input_digest`.
+2. **Route** — `command.processor` through a small registry: `"extract"`, and
+   since processor#197 `"audio_features"` and `"align"`. Each entry names the
+   function, the outcome type the child must return, the output's media type,
+   and how many `extra_inputs` the command carries (0, 0 and 1). A wrong count
+   is `invalid_input`.
+3. **Read inputs** — `validate_fingerprint(command.input_digest)` (bare hex).
+   `input_uri` must equal one allowlisted store's `uri_for(input_digest)`
+   (Section 2), else `invalid_input`; never resolve `input_uri` as a path. Read
+   with that store's `open(input_digest)`; re-hash the bytes and compare to
+   `input_digest`. Each extra input, `{uri, digest}`, is read the same way, and
+   its failure says `extra input <i>` in the detail (processor#197).
 4. **Extract** — in the child process (below), the pure core:
    `extractor_for_essence(command.media_type)`; config =
    `extraction_config_from_spec(source_spec)` with
@@ -347,8 +417,26 @@ Serial: one command at a time.
    `bytes = canonical_text(result.chunks)`. The command's `media_type` is
    already resolved by the issuer (cannobserv#486 D1) — do not re-resolve or
    sniff.
+   The media transforms (processor#197) run the same way, in the child:
+   `audio_features(raw, media_type, spec)` and `align(reference, media_type,
+   spec, target)` in `processors/align.py`.
+   - **The spec.** Each validates the spec with co-core's model (`FeaturesSpec`,
+     `AlignSpec`). It refuses an `algorithm_version` other than the one co-core
+     runs: co-core doesn't check it, and a mismatch would report a fingerprint
+     for an algorithm that didn't run.
+   - **The co-core call.** Then it calls `co_core.pure.align`.
+   - **The document.** `align` writes it as canonical JSON: sorted keys, no
+     whitespace, UTF-8, every field.
+   - **Ignored.** `media_type` is ignored, because nothing dispatches on it.
+   - **The fact's fingerprint.** The fact's `spec_fingerprint` hashes the
+     command's spec as sent, which is the contract. The document's hashes the
+     parsed spec, defaults filled in, so the two agree when the issuer sends
+     `to_spec()` whole.
 5. **Store** — unless `bytes == b""`: output store `store(bytes,
-   bare_sha256(output_digest), CANONICAL_TEXT_MEDIA_TYPE)`, write-if-absent.
+   bare_sha256(output_digest), <the registry's media type>)`, write-if-absent:
+   `CANONICAL_TEXT_MEDIA_TYPE`, `AUDIO_ENVELOPE_MEDIA_TYPE` or
+   `ALIGNMENT_MEDIA_TYPE`. The fact names no processor (cannobserv#861), so the
+   pairing is kept here, never taken from the child.
 6. **Publish** `ProcessingCompleteEmit`, then **ack**.
 
 **The child process.** Each command gets a fresh interpreter (`python -I -m
@@ -367,7 +455,7 @@ Not `multiprocessing` spawn either: spawn re-imports the parent's `__main__`,
 with its redis and GCS clients, in every child. The child parses untrusted
 documents, so it gets a scrubbed environment (no broker credential, no GCS
 key). The parent decodes its result with an unpickler that allows no global
-but `ExtractOutcome`. At ≤ ~100 commands/day the start-up cost is noise
+but `ExtractOutcome` and, since processor#197, `MediaOutcome`. At ≤ ~100 commands/day the start-up cost is noise
 (amended 2026-09-29/30).
 
 **Containment (amended 2026-10-06, #2).** The child is assumed to be
@@ -397,7 +485,15 @@ connection. Now, in layers:
    `CO_PROCESSOR_CHILD_CONTAINMENT` is `required` by default: `processor
    run` refuses to start where the kernel cannot contain the child, or
    where one real extraction through the contained child fails at boot (the
-   canary; CR 1). A child that fails to contain itself exits 70 before
+   canary; CR 1). Since processor#197 the canary also runs `audio_features`
+   on 1 s of Opus silence, so numpy and libsndfile are proven inside the
+   allowlist too. Its failure refuses the start, while the `co-gcs-replicator`
+   preflight only warns: a failing canary is the release's defect, which the
+   deploy's verify rolls back, and a missing grant is the operator's. Measured there: both load after `contain()`. soundfile 0.14
+   loads the libsndfile it bundles under `site-packages`, never through
+   `find_library` (which would `execve`). Landlock's `EXECUTE` covers `execve`,
+   not a library mapped after containment, as lxml's extension modules showed
+   first. A child that fails to contain itself exits 70 before
    reading its request
    (a crash, never a verdict). `off` is for dev and CI kernels only; the
    test suite's header says which mode it ran.
@@ -419,6 +515,10 @@ Watcher's comparison checks.
   outcome` (canonical bytes, `output_digest`, `empty`, `spec_fingerprint`,
   `spec_schema_version`, `processor_version`). No I/O; the golden-digest parity
   target.
+- `processors/align.py` — the media transforms' pure core (processor#197):
+  `MediaOutcome` (bytes, `output_digest`, `spec_fingerprint`,
+  `spec_schema_version`, `processor_version`; never `empty`). No I/O; the
+  media goldens' target.
 - Thin shells: bus wiring, the input/output store builders (`GcsBlobStore` from
   `co_core_sync.drivers.blobstore.gcs`), settings, `__main__`, the DLQ CLI.
 - A processor registry keyed by `command.processor`; org adapters later join as
@@ -460,12 +560,12 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
 | Condition | Publish | Ack |
 |---|---|---|
 | Undecodable frame, or a well-formed frame that is not a `content_process` command | — (DLQ) | yes |
-| `processor` ≠ `"extract"` | `unsupported_processor`, terminal | yes |
-| Malformed digest, or `input_uri` the input store does not recognize | `invalid_input`, terminal (issuer does not re-fetch) | yes |
+| `processor` not in the registry (`extract`, `audio_features`, `align`; amended 2026-12-18) | `unsupported_processor`, terminal | yes |
+| Malformed digest, or an `input_uri` no allowlisted store recognizes; the same for an extra input; or the wrong number of `extra_inputs` for the processor (amended 2026-12-18, processor#197) | `invalid_input`, terminal (issuer does not re-fetch) | yes |
 | Input bytes gone, or the download fails its checksum (`DataCorruption`, amended 2026-09-30) | `input_unreadable`, terminal for the command (issuer re-fetches, capped) | yes |
 | Bytes hash ≠ `input_digest` | `input_digest_mismatch`, terminal | yes |
-| Extractor raises, including `MemoryError` under `RLIMIT_AS`, a JSON body co-core can't parse (`ValueError`, as for PDF and XML), and a spec co-core refuses (`UnsupportedExtractionError` since 0.32.0, cannobserv#523; on 0.51.1: `regex`, an empty `xpath` or `jsonpath`, an invalid `xpath`, `jsonpath` or CSS selector, an unknown algorithm, `xpath` on PDF / CSV / JSON, `css` on XML / PDF / CSV / JSON, `jsonpath` on anything but JSON, `ignore_selectors` on anything but HTML, an `include_description` that isn't a bool, and a true one on any algorithm but `full_page` or on any body but an RSS or Atom feed), amended 2026-10-12, 2026-10-20 and 2026-11-23 | `extraction_error`, terminal | yes |
-| Child timeout or crash | — | no; the 3rd attempt publishes `extraction_error`, terminal, and acks |
+| Extractor raises, including `MemoryError` under `RLIMIT_AS`, a JSON body co-core can't parse (`ValueError`, as for PDF and XML), and a spec co-core refuses (`UnsupportedExtractionError` since 0.32.0, cannobserv#523; on 0.51.1: `regex`, an empty `xpath` or `jsonpath`, an invalid `xpath`, `jsonpath` or CSS selector, an unknown algorithm, `xpath` on PDF / CSV / JSON, `css` on XML / PDF / CSV / JSON, `jsonpath` on anything but JSON, `ignore_selectors` on anything but HTML, an `include_description` that isn't a bool, and a true one on any algorithm but `full_page` or on any body but an RSS or Atom feed), amended 2026-10-12, 2026-10-20 and 2026-11-23. For the media transforms (amended 2026-12-18, processor#197): a spec `FeaturesSpec` / `AlignSpec` refuses or one naming another `algorithm_version` (`UnsupportedSpecError`), bytes libsndfile can't decode or not 16 kHz mono (`FeaturesInputError`), an input that isn't an envelope (`FeaturesFormatError`), envelopes of different versions or rates (`AlignInputError`); all `ValueError`s | `extraction_error`, terminal | yes |
+| Child timeout (its transform's: `extract` and `audio_features` 120 s, `align` 240 s; amended 2026-12-18) or crash | — | no; the 3rd attempt publishes `extraction_error`, terminal, and acks |
 | A non-transient exception escaping the handler (a bug, or an ack or dead-letter refused), amended 2026-09-30, 2026-10-02, 2026-10-05 and 2026-10-17 | at the cap, `dead_lettered`, terminal, unless this entry's fact already went out (a fact published before a refused ack stands) | no; counted like a strike, and the 3rd attempt publishes, then dead-letters the entry with the exception as its reason. A dead-letter that does not land is retried alone, without running the command again (#28) |
 | GCS 5xx / 429 / timeout / auth; broker `NOPERM`; broker `OOM command not allowed`; broker `MISCONF` / `BUSY` / `MASTERDOWN` / `TRYAGAIN` / `CLUSTERDOWN` / `NOREPLICAS` (amended 2026-09-30) | — | no; the entry is reclaimed |
 | A non-transient publish failure (e.g. `WRONGTYPE`, or a bug in serialization), amended 2026-09-30, 2026-10-02, 2026-10-05 and 2026-10-17 | at the cap, `dead_lettered`, terminal, best effort (the same refusal usually refuses it too) | no; counted like a strike, and the 3rd attempt dead-letters the entry (retried alone if it does not land, #28) |
@@ -506,8 +606,33 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
   `command_id` decides, and later ones are logged and dropped (watcher#325,
   amended 2026-10-03). So a success then a failure leaves the success standing,
   and a duplicate success sends Archiver no second renewal.
-- **Reclaim idle time exceeds the extraction timeout**, so a slow command is not
-  reclaimed from under itself.
+- **Reclaim idle time exceeds the longest transform timeout** (plus 60 s), so a
+  slow command is not reclaimed from under itself.
+- **The per-transform timeouts and Watcher's line** (amended 2026-12-18,
+  processor#197).
+  - **What was measured on `co-processor`,** contained, under 3 GiB:
+    - a 6-hour analysis copy's `audio_features`: 27 s, at a 388 MB peak RSS;
+    - a matched `align`, 35 min against 6 h: 0.94 s;
+    - an `align` whose reference the target lacks: 0.15 s per window against
+      a 6-hour target, each falling back to a full search. Unmatched, 3 h
+      against 6 h, it took 650 s.
+  - **Why the bound is N × `max_attempts` × T_max.** Watcher holds a command
+    silent past 1,800 s (CannObserv/watcher#504). The consumer is serial, and a
+    timeout is a strike, retried up to `max_attempts`. So a Watcher command can
+    wait behind Archiver's N outstanding commands for up to N ×
+    `max_attempts` × T_max, plus its own extraction.
+  - **The bound at Archiver's throttle** (N=2, CannObserv/archiver#662): 2 × 3
+    × 240 + 120 = 1,560 s. `tests/test_settings.py` holds the defaults to it.
+  - **A third outstanding command, or a longer `align`,** breaks the bound.
+    That needs a lower throttle, or co-core bounding the full-search fallback.
+  - **An unmatched `align` longer than 240 s** fails terminally after three
+    timeouts: an `extraction_error` that the issuer reads as "no alignment".
+- **The permanent store's grant** (amended 2026-12-18). Until
+  `co-gcs-replicator` grants `objectViewer` (CannObserv/cli#1558):
+  - an `audio_features` read gets 403. That is transient (the GCS row above),
+    so the command stays pending and runs once the grant lands;
+  - the boot preflight of that store warns rather than refusing to start, so
+    Watcher's extraction never waits on a media grant.
 - **`OOMPolicy=continue`** on the unit: systemd's default stops the whole unit
   when any process in it is OOM-killed.
 - **DLQ CLI:** `processor dlq list | show | drop` over `XRANGE`/`XDEL`
@@ -558,7 +683,8 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
     `command_id`, so they get no fact.
 - **Every outcome logs** `command_id`, `info_source_id`, reason and timings. It also logs
   `input_digest` once it is a valid fingerprint; a malformed one is left out, and its
-  `invalid_input` detail quotes it.
+  `invalid_input` detail quotes it. Likewise `extra_input_digests` once every one is
+  valid (processor#197). `extract_ms` times the child, whatever the transform.
   Once a complete fact exists, it adds `output_digest` (absent when `empty`),
   `output_size_bytes`, `empty` and `processor_version`, taken from that fact (#26).
   A stored output also logs `output_created`: whether this call created the
@@ -610,7 +736,23 @@ reclaim re-running (not re-publishing) the extraction.
   - 2 was processor#71: pypdf 6.19.0 → 6.21.2 for its advisories. Over pypdf's
     and py-pdf's sample corpora, 4 of 106 PDFs extracted differently (word
     spacing); the goldens and the real corpus held.
-- **co-core `==0.51.1`** since processor#140 (2026-11-23). Before it, `==0.38.0`
+- **The align stack** (amended 2026-12-18, processor#197). This is the closure of
+  co-core's `align` extra: numpy, soundfile (which bundles libsndfile), cffi,
+  pycparser and typing-extensions.
+  - It is held in `tests/test_pin.py` as `ALIGN_STACK`, under the extraction
+    stack's rule: moving it outside a co-core bump bumps `LOCAL_GENERATION`.
+  - The media goldens' byte pins on `co-processor` (Section 7) catch a move that
+    changes an envelope.
+  - Archiver keys its cache on `spec_fingerprint`, not on `processor_version`.
+    So the generation is Processor's purity claim, not Archiver's cache key.
+  - **The fingerprint carries the algorithm version only when the spec names
+    it.** `algorithm_version` has a default in both co-core models, and the
+    fact hashes the spec as sent. So `{}` fingerprints the same under every
+    version. `to_spec()` names it, which is why the issuer sends it whole. A
+    spec that omits it is accepted, as co-core's model accepts it; refusing it
+    would be a contract change, raised on CannObserv/archiver#662.
+- **co-core `==0.54.10`** since processor#197 (2026-12-18). Before it, `==0.51.1`
+  since processor#140 (2026-11-23), `==0.38.0`
   since processor#37 (2026-10-20), `==0.37.0` since processor#21 (2026-10-17),
   and `==0.32.0` since processor#29 (2026-10-12), the catch-up jump from 0.19.7,
   the version Watcher's `uv.lock` resolved at the cutover (Watcher's
@@ -618,6 +760,19 @@ reclaim re-running (not re-publishing) the extraction.
   from the first shadow command. Since D5's 2026-10-10 amendment, Watcher's lock
   no longer constrains this pin. Processor needs `GcsBlobStore` (0.19.3+), the
   `content.process` types (0.19.4) and `store_reporting` (0.41.0).
+  - **Across 0.51.1 → 0.54.10,** what changes for `extract`:
+    - **Unchanged.** `co_core.pure.extract`, `co_core_aio.bus` and the blob
+      store drivers are byte-identical, so no golden moved and the real corpus
+      held.
+    - **The `content.process` models** gain `ProcessInput` / `extra_inputs`, the
+      processor vocabulary `ProcessorName`, and the media output types on
+      `ProcessingCompleteEmit` (cannobserv#861), all additively. That is the
+      contract, coordinated with Watcher on CannObserv/watcher#504.
+    - **`validate_fingerprint`** no longer accepts a trailing newline (it
+      `fullmatch`es now).
+    - **The bus.** `envelope.py` and `streams.py` gain `content.media` and its
+      facts, which Processor doesn't read.
+    - **The lock** adds numpy 2.5.5 and soundfile 0.14.0 only.
   - Across 0.38.0 → 0.51.1, the `content.process` / `content.derived` models are
     AST-identical, docstrings included. So are `canonical_text`,
     `spec_fingerprint`, `dispatch`, `media_type`, the envelope and
@@ -793,8 +948,28 @@ TDD, red first.
     XML still rest on the synthetic corpus.
   - Parity with Watcher's local path should be proven before shadow, not
     discovered in it.
+- **The media goldens (amended 2026-12-18, processor#197).**
+  - **The generator.** `scripts/gen_align_goldens.py` imports nothing from
+    Processor. It runs co-core's `audio_features` and `align` over co-core's
+    own fixtures, copied verbatim from cannobserv v0.54.10 to
+    `tests/fixtures/align/`: `reference.opus`, and the same 4 minutes through
+    AAC.
+  - **The byte pins.** An envelope can move in its last bits across CPUs, so
+    the bytes are pinned by sha256 on `co-processor`, the host that recorded
+    them. Elsewhere they are compared within co-core's 2e-4. On `co-processor`
+    the reference envelope equals co-core's own golden byte for byte.
+  - **The schema.** The documents validate against
+    `docs/schemas/alignment/1.json`, and co-core's reading model mirrors it
+    field for field.
+  - **The handler.** It has one test per new failure row.
+  - **The contained child.** It reproduces both transforms byte for byte.
+  - **The smoke run.** `scripts/smoke_align.py` runs two `audio_features` and
+    one `align`, shaped as Archiver issues them, through the real consumer and
+    contained child on the scratch bus, with local stores. Each output is
+    compared with `co_core.pure.align` in-process. Its first run, on a real
+    pair, is on processor#197.
 - **Pin test.** The lock's co-core equals the expected exact version and
-  `processor_version(LOCAL_GENERATION) == "0.51.1+4"` — a bump is a deliberate,
+  `processor_version(LOCAL_GENERATION) == "0.54.10+4"` — a bump is a deliberate,
   test-failing act. So is moving the extraction stack (Section 5, processor#71,
   processor#112, processor#138, processor#140).
 - **Shells — one test per Section 4 row.** Input/output stores: a local co-core
@@ -867,7 +1042,7 @@ writing-plans for v1 there. Implementation happens on `co-processor`.
 
 ---
 
-## Contract quick reference (co-core 0.19.4–0.51.1, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, and `store_reporting`, in 0.41.0)
+## Contract quick reference (co-core 0.19.4–0.54.10, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, and the media transforms' additions, in 0.54.10)
 
 | Need | Name | Module |
 |---|---|---|
@@ -883,13 +1058,16 @@ writing-plans for v1 there. Implementation happens on `co-processor`.
 | Digests | `bare_sha256`; `validate_fingerprint` | `co_core.pure.util.hashing`; `co_core.pure.util.blobstore` |
 | Stores | `BlobStore` (`open`, `store_reporting` → `Stored(uri, created)` since 0.41.0, `exists`, `uri_for`); `GcsBlobStore` | `co_core.pure.util.blobstore`; `co_core_sync.drivers.blobstore.gcs` |
 | Bus client | `AsyncBusConsumer`, producer | `co-core-aio[bus]` |
+| Extra inputs, processors (0.54.10) | `ProcessInput` (`uri`, `digest`), `ContentProcessCommand.extra_inputs`, `ProcessorName` | `co_core.pure.models.changes` |
+| Media transforms (0.54.10) | `audio_features`; `align`; `FeaturesSpec`, `AlignSpec`, `FEATURES_ALGORITHM_VERSION`, `ALIGN_ALGORITHM_VERSION`; `AlignmentDocument`; `AUDIO_ENVELOPE_MEDIA_TYPE`, `ALIGNMENT_MEDIA_TYPE`, `ANALYSIS_AUDIO_MEDIA_TYPE`; `AlignError` and its subclasses (all `ValueError`) | `co_core.pure.align.features`; `co_core.pure.align.alignment`; `co_core.pure.align` (needs the `align` extra for the first two) |
 
 Field rules the Emit classes enforce: `output_digest` is `sha256:<hex>`
 (`canonical_text_fingerprint`), `input_digest` is bare hex; `empty ⇔
 canonical_text(chunks) == b""` — bytes, not chunk count (`PdfExtractor` emits a
 chunk per blank page); when `empty`, `output_digest` and `output_uri` are `None`
 and `output_size_bytes` is `0`; `output_media_type` must be
-`CANONICAL_TEXT_MEDIA_TYPE`; `spec_fingerprint` is `None` if the derivation
+`CANONICAL_TEXT_MEDIA_TYPE` (since 0.54.10, one of the three processors' types:
+the registry pairs each with its processor); `spec_fingerprint` is `None` if the derivation
 raises; a failure's `terminal` must agree with its reason. Idempotency keys:
 `command_id` (command), `command_id:occurred_at` (facts; duplicates differ in
 `occurred_at`, so this key does not merge them, and Watcher settles on the

@@ -11,7 +11,15 @@ import pytest
 from co_core.effects.bus import BusMessage, BusPublish
 from co_core.pure.adapters.bus.envelope import from_wire
 from co_core.pure.adapters.bus.streams import CONTENT_DERIVED, CONTENT_PROCESS
+from co_core.pure.align import (
+    ALIGNMENT_MEDIA_TYPE,
+    ANALYSIS_AUDIO_MEDIA_TYPE,
+    AUDIO_ENVELOPE_MEDIA_TYPE,
+    AlignSpec,
+    FeaturesSpec,
+)
 from co_core.pure.extract.canonical import CANONICAL_TEXT_MEDIA_TYPE
+from co_core.pure.extract.spec_fingerprint import spec_fingerprint
 from co_core.pure.models.changes import (
     BlobAvailableEvent,
     ContentProcessCommand,
@@ -28,7 +36,8 @@ from redis import exceptions as rx
 from processor._contain import Containment, strongest_available
 from processor.child import ChildResult, run_in_child
 from processor.handler import Deps, Disposition, handle, publish_gave_up
-from processor.processors.extract import PROCESSOR_VERSION, extract
+from processor.processors.align import MediaOutcome, audio_features
+from processor.processors.extract import PROCESSOR_VERSION, ExtractOutcome, extract
 from processor.stores import Stores
 
 CORPUS = Path(__file__).resolve().parent / "fixtures" / "parity"
@@ -37,6 +46,14 @@ BLANK_PDF = (CORPUS / "inputs" / "scanned.pdf").read_bytes()
 SPEC = {"extraction": {"algorithm": "css", "selector": "#main"}}
 NOW = datetime(2026, 9, 30, 12, 0, tzinfo=UTC)
 GiB = 1024**3
+MEDIA = Path(__file__).resolve().parent / "fixtures" / "align"
+ANALYSIS_COPY = (MEDIA / "reference.opus").read_bytes()
+REF_ENVELOPE = (MEDIA / "reference.envelope").read_bytes()
+TGT_ENVELOPE = (MEDIA / "reference_aac.envelope").read_bytes()
+ALIGN_SPEC = AlignSpec(
+    segments=[{"key": "s1", "start_us": 5_000_000, "end_us": 120_000_000}]
+).to_spec()
+TIMEOUTS = {"extract": 120.0, "audio_features": 111.0, "align": 222.0}
 
 
 async def inprocess_child(target: str, args: tuple, **_: object) -> ChildResult:
@@ -97,22 +114,26 @@ class FlakyStore:
 class Harness:
     input: LocalBlobStore
     output: LocalBlobStore
+    permanent: LocalBlobStore
     publisher: FakePublisher = field(default_factory=FakePublisher)
     run_child: object = inprocess_child
     containment: Containment = field(default_factory=strongest_available)
     input_override: object = None
     output_override: object = None
+    permanent_override: object = None
 
     @property
     def deps(self) -> Deps:
         return Deps(
             stores=Stores(
-                input=self.input_override or self.input, output=self.output_override or self.output
+                input=self.input_override or self.input,
+                output=self.output_override or self.output,
+                permanent=self.permanent_override or self.permanent,
             ),
             publish=self.publisher,
             run_child=self.run_child,
             clock=lambda: NOW,
-            extraction_timeout_s=120,
+            timeouts_s=TIMEOUTS,
             rlimit_as_bytes=3 * GiB,
             max_attempts=3,
             containment=self.containment,
@@ -135,6 +156,40 @@ class Harness:
         command = ContentProcessCommand(**fields)
         return BusMessage(topic=CONTENT_PROCESS, message_id="1-0", fields={}, payload=command)
 
+    def features_message(self, raw: bytes = ANALYSIS_COPY, **overrides) -> BusMessage:
+        """An Archiver ``audio_features`` command: the analysis copy, in the permanent store."""
+        digest = hashlib.sha256(raw).hexdigest()
+        self.permanent.store(raw, digest, ANALYSIS_AUDIO_MEDIA_TYPE)
+        return self.message(
+            store=False,
+            **{
+                "input_uri": self.permanent.uri_for(digest),
+                "input_digest": digest,
+                "processor": "audio_features",
+                "source_spec": FeaturesSpec().to_spec(),
+                "media_type": ANALYSIS_AUDIO_MEDIA_TYPE,
+            }
+            | overrides,
+        )
+
+    def align_message(self, **overrides) -> BusMessage:
+        """An Archiver ``align`` command: both envelopes, in Processor's own output store."""
+        ref, tgt = (hashlib.sha256(b).hexdigest() for b in (REF_ENVELOPE, TGT_ENVELOPE))
+        self.output.store(REF_ENVELOPE, ref, AUDIO_ENVELOPE_MEDIA_TYPE)
+        self.output.store(TGT_ENVELOPE, tgt, AUDIO_ENVELOPE_MEDIA_TYPE)
+        return self.message(
+            store=False,
+            **{
+                "input_uri": self.output.uri_for(ref),
+                "input_digest": ref,
+                "processor": "align",
+                "source_spec": ALIGN_SPEC,
+                "media_type": None,
+                "extra_inputs": [{"uri": self.output.uri_for(tgt), "digest": tgt}],
+            }
+            | overrides,
+        )
+
     async def run(self, message: BusMessage, attempt: int = 1) -> Disposition:
         return await handle(message, attempt=attempt, deps=self.deps)
 
@@ -148,7 +203,11 @@ class Harness:
 
 @pytest.fixture
 def h(tmp_path: Path) -> Harness:
-    return Harness(input=LocalBlobStore(tmp_path / "in"), output=LocalBlobStore(tmp_path / "out"))
+    return Harness(
+        input=LocalBlobStore(tmp_path / "in"),
+        output=LocalBlobStore(tmp_path / "out"),
+        permanent=LocalBlobStore(tmp_path / "permanent"),
+    )
 
 
 # --- success -------------------------------------------------------------------------
@@ -309,6 +368,15 @@ async def test_gcs_failures_leave_the_entry_pending(h: Harness, exc, where: str)
         h.output_override = FlakyStore(h.output, method="store_reporting", exc=exc)
     disposition = await h.run(h.message(), attempt=3)  # uncapped: even the last attempt
     assert disposition.action == "leave_pending"
+    assert h.publisher.effects == []
+
+
+async def test_a_missing_permanent_grant_leaves_media_commands_pending(h: Harness) -> None:
+    # Until cli#1558 grants objectViewer on co-gcs-replicator, its reads are 403: the
+    # command waits for the grant, uncapped, rather than failing terminally (#197).
+    message = h.features_message()
+    h.permanent_override = FlakyStore(h.permanent, method="open", exc=gapi.Forbidden("403"))
+    assert (await h.run(message, attempt=3)).action == "leave_pending"
     assert h.publisher.effects == []
 
 
@@ -481,3 +549,187 @@ async def test_the_child_runs_under_the_configured_containment(h: Harness) -> No
     h.run_child, h.containment = recording_child, "off"
     await h.run(h.message())
     assert seen == ["off"]
+
+
+# --- the media transforms (#197) -----------------------------------------------------
+
+
+async def test_audio_features_reads_the_permanent_store_and_stores_an_envelope(
+    h: Harness,
+) -> None:
+    disposition = await h.run(h.features_message())
+    assert disposition.action == "ack", disposition
+    (fact,) = h.publisher.facts
+    assert isinstance(fact, ProcessingCompleteEvent)
+    assert fact.output_media_type == AUDIO_ENVELOPE_MEDIA_TYPE
+    assert fact.empty is False
+    key = bare_sha256(fact.output_digest)
+    assert fact.output_uri == h.output.uri_for(key)
+    expected = audio_features(ANALYSIS_COPY, ANALYSIS_AUDIO_MEDIA_TYPE, {}).output
+    assert h.output.open(key) == expected
+    assert fact.output_size_bytes == len(expected)
+    assert fact.spec_fingerprint == FeaturesSpec().fingerprint()
+    assert fact.processor_version == PROCESSOR_VERSION
+
+
+async def test_align_reads_both_envelopes_from_the_output_store(h: Harness) -> None:
+    disposition = await h.run(h.align_message())
+    assert disposition.action == "ack", disposition
+    (fact,) = h.publisher.facts
+    assert isinstance(fact, ProcessingCompleteEvent)
+    assert fact.output_media_type == ALIGNMENT_MEDIA_TYPE
+    assert fact.spec_fingerprint == spec_fingerprint(ALIGN_SPEC)
+    document = h.output.open(bare_sha256(fact.output_digest))
+    assert b'"status":"measured"' in document
+    assert disposition.log_fields["extra_input_digests"] == [
+        hashlib.sha256(TGT_ENVELOPE).hexdigest()
+    ]
+
+
+@pytest.mark.parametrize(
+    ("processor", "timeout"), [("extract", 120.0), ("audio_features", 111.0), ("align", 222.0)]
+)
+async def test_each_transform_runs_under_its_own_timeout(
+    h: Harness, processor: str, timeout: float
+) -> None:
+    seen: list[float] = []
+
+    async def recording_child(target: str, args: tuple, **kwargs) -> ChildResult:
+        seen.append(kwargs["timeout_s"])
+        return await inprocess_child(target, args)
+
+    h.run_child = recording_child
+    message = {
+        "extract": h.message,
+        "audio_features": h.features_message,
+        "align": h.align_message,
+    }[processor]()
+    await h.run(message)
+    assert seen == [timeout]
+
+
+@pytest.mark.parametrize(
+    ("processor", "extra"),
+    [("extract", 1), ("audio_features", 1), ("align", 0), ("align", 2)],
+)
+async def test_the_wrong_number_of_extra_inputs_is_invalid_input(
+    h: Harness, processor: str, extra: int
+) -> None:
+    digest = hashlib.sha256(TGT_ENVELOPE).hexdigest()
+    h.output.store(TGT_ENVELOPE, digest, AUDIO_ENVELOPE_MEDIA_TYPE)
+    extras = [{"uri": h.output.uri_for(digest), "digest": digest}] * extra
+    build = {"extract": h.message, "audio_features": h.features_message, "align": h.align_message}
+    assert (await h.run(build[processor](extra_inputs=extras))).action == "ack"
+    failure = h.only_failure()
+    assert failure.reason == "invalid_input" and "extra_inputs" in failure.detail
+
+
+async def test_every_store_in_the_allowlist_is_an_input_and_nothing_else(h: Harness) -> None:
+    # The URI selects the store (#861); each is addressed by digest, never as a path.
+    for store in (h.input, h.permanent, h.output):
+        h.publisher.effects.clear()
+        digest = hashlib.sha256(HTML).hexdigest()
+        store.store(HTML, digest, "text/html")
+        assert (await h.run(h.message(store=False, input_uri=store.uri_for(digest)))).reason == (
+            "complete"
+        )
+    h.publisher.effects.clear()
+    await h.run(h.message(input_uri="gs://co-gcs-somewhere-else/blobs/x.bin"))
+    assert h.only_failure().reason == "invalid_input"
+
+
+async def test_without_a_permanent_store_its_uris_are_refused(h: Harness) -> None:
+    message = h.features_message()
+    h.permanent_override = None
+    h.permanent = None
+    assert (await h.run(message)).action == "ack"
+    assert h.only_failure().reason == "invalid_input"
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"digest": "sha256:" + "ab" * 32}, "invalid_input"),
+        ({"uri": "gs://co-gcs-somewhere-else/blobs/x.bin"}, "invalid_input"),
+        ({"digest": "cd" * 32, "uri": None}, "input_unreadable"),
+    ],
+    ids=["malformed-digest", "unknown-store", "gone"],
+)
+async def test_an_extra_input_follows_the_inputs_rules(
+    h: Harness, change: dict, reason: str
+) -> None:
+    extra = {"uri": h.output.uri_for("cd" * 32), "digest": "cd" * 32} | {
+        k: v for k, v in change.items() if v is not None
+    }
+    assert (await h.run(h.align_message(extra_inputs=[extra]))).action == "ack"
+    failure = h.only_failure()
+    assert failure.reason == reason
+    assert "extra input" in failure.detail
+
+
+async def test_an_extra_input_whose_bytes_hash_differently(h: Harness) -> None:
+    message = h.align_message()
+    tgt = hashlib.sha256(TGT_ENVELOPE).hexdigest()
+
+    class TamperTarget:
+        def __init__(self, inner) -> None:
+            self._inner = inner
+
+        def __getattr__(self, name: str):
+            return getattr(self._inner, name)
+
+        def open(self, digest: str) -> bytes:
+            return b"tampered" if digest == tgt else self._inner.open(digest)
+
+    h.output_override = TamperTarget(h.output)
+    assert (await h.run(message)).action == "ack"
+    failure = h.only_failure()
+    assert failure.reason == "input_digest_mismatch" and "extra input" in failure.detail
+
+
+async def test_a_spec_the_transform_refuses_is_a_terminal_extraction_error(h: Harness) -> None:
+    for message in (
+        h.features_message(source_spec={"algorithm_version": 2}),
+        h.align_message(source_spec=ALIGN_SPEC | {"window_ms": 1.5}),
+    ):
+        h.publisher.effects.clear()
+        assert (await h.run(message)).action == "ack"
+        failure = h.only_failure()
+        assert failure.reason == "extraction_error" and "Spec" in failure.detail
+
+
+async def test_bytes_that_are_not_an_analysis_copy_are_a_terminal_extraction_error(
+    h: Harness,
+) -> None:
+    assert (await h.run(h.features_message(HTML))).action == "ack"
+    failure = h.only_failure()
+    assert failure.reason == "extraction_error" and "FeaturesInputError" in failure.detail
+
+
+@pytest.mark.parametrize(
+    ("processor", "wrong"),
+    [
+        ("extract", MediaOutcome(b"x", "sha256:" + "ab" * 32, "s", 1, "v")),
+        ("audio_features", ExtractOutcome(b"x", "sha256:" + "ab" * 32, False, None, 1, "v")),
+    ],
+)
+async def test_an_outcome_of_another_transforms_type_strikes(
+    h: Harness, processor: str, wrong: object
+) -> None:
+    # The media type comes from the registry by processor, never from the child: an
+    # outcome of the wrong type is a broken child, not a document's verdict.
+    h.run_child = fixed_child(ChildResult(kind="ok", value=wrong))
+    message = h.message() if processor == "extract" else h.features_message()
+    disposition = await h.run(message)
+    assert disposition.action == "strike" and "not" in disposition.detail
+    assert h.publisher.effects == []
+
+
+async def test_the_real_child_runs_both_media_transforms(h: Harness) -> None:
+    h.run_child = run_in_child
+    assert (await h.run(h.features_message())).reason == "complete"
+    assert (await h.run(h.align_message())).reason == "complete"
+    features, alignment = h.publisher.facts
+    expected = audio_features(ANALYSIS_COPY, ANALYSIS_AUDIO_MEDIA_TYPE, {}).output
+    assert h.output.open(bare_sha256(features.output_digest)) == expected
+    assert alignment.output_media_type == ALIGNMENT_MEDIA_TYPE
