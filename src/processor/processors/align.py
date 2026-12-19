@@ -25,6 +25,8 @@ terminal ``extraction_error`` (spec §4).
 **Two fingerprints.** The outcome's ``spec_fingerprint`` (the fact's) hashes the
 command's ``source_spec`` as sent, the contract's rule. The document's hashes the
 parsed spec, defaults filled in. They agree when the issuer sends ``to_spec()`` whole.
+Only then does the fact's carry the algorithm version: both models default it, so a
+spec that omits it (``{}``) fingerprints the same under every version.
 """
 
 import hashlib

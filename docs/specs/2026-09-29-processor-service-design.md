@@ -741,9 +741,14 @@ reclaim re-running (not re-publishing) the extraction.
     stack's rule: moving it outside a co-core bump bumps `LOCAL_GENERATION`.
   - The media goldens' byte pins on `co-processor` (Section 7) catch a move that
     changes an envelope.
-  - Archiver keys its cache on `spec_fingerprint`, which carries the algorithm
-    version, not on `processor_version`. So the generation is Processor's
-    purity claim, not Archiver's cache key.
+  - Archiver keys its cache on `spec_fingerprint`, not on `processor_version`.
+    So the generation is Processor's purity claim, not Archiver's cache key.
+  - **The fingerprint carries the algorithm version only when the spec names
+    it.** `algorithm_version` has a default in both co-core models, and the
+    fact hashes the spec as sent. So `{}` fingerprints the same under every
+    version. `to_spec()` names it, which is why the issuer sends it whole. A
+    spec that omits it is accepted, as co-core's model accepts it; refusing it
+    would be a contract change, raised on CannObserv/archiver#662.
 - **co-core `==0.54.10`** since processor#197 (2026-12-18). Before it, `==0.51.1`
   since processor#140 (2026-11-23), `==0.38.0`
   since processor#37 (2026-10-20), `==0.37.0` since processor#21 (2026-10-17),
