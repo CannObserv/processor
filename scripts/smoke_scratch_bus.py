@@ -98,7 +98,7 @@ async def _round_trip(
             publish=AsyncBusPublisher(client).execute,
             run_child=run_in_child,
             clock=lambda: datetime.now(UTC),
-            extraction_timeout_s=120,
+            timeouts_s={"extract": 120},  # this smoke issues extract only
             rlimit_as_bytes=3 * GiB,
             max_attempts=3,
             containment=containment,

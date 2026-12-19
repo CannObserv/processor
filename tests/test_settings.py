@@ -26,6 +26,8 @@ def test_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert (s.output_bucket, s.output_prefix) == ("co-gcs-processor", "blobs")
     assert s.store_backend == "gcs"
     assert s.extraction_timeout_s == 120
+    assert (s.permanent_bucket, s.permanent_prefix) == ("co-gcs-replicator", "blobs")
+    assert (s.audio_features_timeout_s, s.align_timeout_s) == (120, 240)
     assert s.rlimit_as_bytes == 3 * 1024**3
     assert s.reclaim_min_idle_ms == 600_000
     assert s.reclaim_interval_s == 60
@@ -35,10 +37,12 @@ def test_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_env_prefix_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CO_PROCESSOR_BUS_URL", URL)
-    monkeypatch.setenv("CO_PROCESSOR_EXTRACTION_TIMEOUT_S", "30")
+    for name in ("EXTRACTION_TIMEOUT_S", "AUDIO_FEATURES_TIMEOUT_S", "ALIGN_TIMEOUT_S"):
+        monkeypatch.setenv(f"CO_PROCESSOR_{name}", "30")
     monkeypatch.setenv("CO_PROCESSOR_RECLAIM_MIN_IDLE_MS", "120000")
     s = Settings()
     assert (s.extraction_timeout_s, s.reclaim_min_idle_ms) == (30, 120_000)
+    assert (s.audio_features_timeout_s, s.align_timeout_s) == (30, 30)
 
 
 def test_bus_url_is_secret(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -57,6 +61,7 @@ def test_reclaim_must_outlast_a_slow_command(monkeypatch: pytest.MonkeyPatch) ->
     # A command still inside its timeout (plus store + publish) must not be reclaimed.
     monkeypatch.setenv("CO_PROCESSOR_BUS_URL", URL)
     monkeypatch.setenv("CO_PROCESSOR_EXTRACTION_TIMEOUT_S", "120")
+    monkeypatch.setenv("CO_PROCESSOR_ALIGN_TIMEOUT_S", "120")
     monkeypatch.setenv("CO_PROCESSOR_RECLAIM_MIN_IDLE_MS", "150000")
     with pytest.raises(ValidationError, match="reclaim_min_idle_ms"):
         Settings()
@@ -73,10 +78,50 @@ def test_local_backend_needs_roots(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 
 
 @pytest.mark.parametrize(
+    "name", ["EXTRACTION_TIMEOUT_S", "AUDIO_FEATURES_TIMEOUT_S", "ALIGN_TIMEOUT_S"]
+)
+def test_reclaim_must_outlast_every_transforms_timeout(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # The longest transform sets the floor (#197): its command must not be reclaimed
+    # from under itself either.
+    monkeypatch.setenv("CO_PROCESSOR_BUS_URL", URL)
+    monkeypatch.setenv(f"CO_PROCESSOR_{name}", "541")
+    with pytest.raises(ValidationError, match="reclaim_min_idle_ms"):
+        Settings()
+    monkeypatch.setenv(f"CO_PROCESSOR_{name}", "539")
+    assert Settings().reclaim_min_idle_ms == 600_000
+
+
+def test_timeouts_by_processor_cover_the_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    from processor.processors import TRANSFORMS
+
+    monkeypatch.setenv("CO_PROCESSOR_BUS_URL", URL)
+    monkeypatch.setenv("CO_PROCESSOR_ALIGN_TIMEOUT_S", "200")
+    timeouts = Settings().transform_timeouts_s()
+    assert timeouts.keys() == TRANSFORMS.keys()
+    assert timeouts == {"extract": 120, "audio_features": 120, "align": 200}
+
+
+def test_the_default_timeouts_keep_watchers_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    # CannObserv/watcher#504: Watcher holds a command silent for 1,800 s. A Watcher
+    # command can wait behind Archiver's N outstanding commands, each retried up to
+    # max_attempts times at its timeout, plus its own extraction (#197). At Archiver's
+    # throttle of N=2 (CannObserv/archiver#662) the defaults stay under that line.
+    monkeypatch.setenv("CO_PROCESSOR_BUS_URL", URL)
+    s = Settings()
+    archiver_throttle = 2
+    longest = max(s.audio_features_timeout_s, s.align_timeout_s)
+    assert archiver_throttle * s.max_attempts * longest + s.extraction_timeout_s < 1_800
+
+
+@pytest.mark.parametrize(
     ("name", "value"),
     [
         ("READ_BLOCK_MS", "0"),  # XREADGROUP BLOCK 0 blocks forever
         ("EXTRACTION_TIMEOUT_S", "0"),
+        ("AUDIO_FEATURES_TIMEOUT_S", "0"),
+        ("ALIGN_TIMEOUT_S", "0"),
         ("MAX_ATTEMPTS", "0"),
         ("RECLAIM_INTERVAL_S", "-1"),
         ("RLIMIT_AS_BYTES", "-1"),

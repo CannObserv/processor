@@ -22,6 +22,7 @@ import pytest
 from processor._contain import REQUIRED_ABI, Containment, landlock_abi, strongest_available
 from processor.child import ChildResult, run_in_child, transform_target
 from processor.processors import TRANSFORMS
+from processor.processors.align import MediaOutcome, align, audio_features
 from processor.processors.extract import extract
 
 TESTS = str(Path(__file__).resolve().parent)
@@ -147,7 +148,51 @@ async def test_the_child_sees_no_secrets(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_transform_target_names_an_importable_function() -> None:
-    assert transform_target(TRANSFORMS["extract"]) == "processor.processors.extract:extract"
+    assert transform_target(TRANSFORMS["extract"].fn) == "processor.processors.extract:extract"
+    assert transform_target(TRANSFORMS["align"].fn) == "processor.processors.align:align"
+
+
+async def test_both_media_transforms_are_identical_through_the_child() -> None:
+    # Under CONTAINMENT: numpy and the libsndfile soundfile bundles load after the
+    # child contains itself, and the outcome decodes through the allowlist (#197).
+    media = Path(TESTS) / "fixtures" / "align"
+    spec = json.loads((media / "goldens.json").read_text())["spec"]
+    jobs = [
+        (audio_features, ((media / "reference.opus").read_bytes(), "audio/ogg", {})),
+        (audio_features, ((media / "reference_aac.opus").read_bytes(), "audio/ogg", {})),
+        (
+            align,
+            (
+                (media / "reference.envelope").read_bytes(),
+                None,
+                spec,
+                (media / "reference_aac.envelope").read_bytes(),
+            ),
+        ),
+    ]
+    for fn, args in jobs:
+        result = await run_in_child(
+            transform_target(fn),
+            args,
+            timeout_s=60,
+            rlimit_as_bytes=3 * GiB,
+            containment=CONTAINMENT,
+        )
+        assert result.kind == "ok", result.detail
+        assert isinstance(result.value, MediaOutcome)
+        assert result.value == fn(*args)
+
+
+async def test_a_media_refusal_comes_back_raised() -> None:
+    result = await run_in_child(
+        transform_target(audio_features),
+        (b"not audio", "audio/ogg", {}),
+        timeout_s=60,
+        rlimit_as_bytes=3 * GiB,
+        containment=CONTAINMENT,
+    )
+    assert result.kind == "raised"
+    assert result.detail.startswith("FeaturesInputError: "), result.detail
 
 
 def _whole_corpus() -> list[tuple[str, tuple]]:

@@ -12,9 +12,9 @@ The child parses untrusted documents, so it is treated as untrusted too:
   before it reads its request: Landlock and seccomp (``processor._contain``, #2). It
   can then read only the interpreter, its libraries and the code, write nothing,
   open no socket, and signal nothing outside itself;
-- its result is decoded by an unpickler that resolves no global but
-  ``ExtractOutcome``, so a child compromised by a document cannot make the parent
-  run code.
+- its result is decoded by an unpickler that resolves no global but the outcome
+  types (``ExtractOutcome``, and since #197 ``MediaOutcome``), so a child
+  compromised by a document cannot make the parent run code.
 
 A child that cannot contain itself exits 70 before it runs anything: a crash (a
 strike), never a terminal verdict. ``processor run`` refuses to start where that
@@ -38,7 +38,10 @@ _STDERR_TAIL = 2000
 
 # The only globals a child's result may reference. Builtin containers, bytes, str,
 # numbers, bool and None decode through opcodes and need no entry.
-_ALLOWED_GLOBALS = {("processor.processors.extract", "ExtractOutcome")}
+_ALLOWED_GLOBALS = {
+    ("processor.processors.extract", "ExtractOutcome"),
+    ("processor.processors.align", "MediaOutcome"),
+}
 
 
 @dataclass(frozen=True)

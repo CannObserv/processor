@@ -16,6 +16,8 @@ import numpy as np
 import pytest
 from co_core.pure.align import (
     ALIGN_ALGORITHM_VERSION,
+    ALIGNMENT_MEDIA_TYPE,
+    AUDIO_ENVELOPE_MEDIA_TYPE,
     FEATURES_ALGORITHM_VERSION,
     AlignmentDocument,
     AlignSpec,
@@ -25,6 +27,7 @@ from co_core.pure.align.errors import FeaturesFormatError, FeaturesInputError
 from co_core.pure.align.features import decode_envelope
 from co_core.pure.extract.spec_fingerprint import spec_fingerprint
 
+from processor.processors import TRANSFORMS
 from processor.processors.align import (
     MediaOutcome,
     UnsupportedSpecError,
@@ -313,3 +316,41 @@ def test_the_validator_refuses_what_the_schema_refuses() -> None:
     ):
         with pytest.raises(AssertionError):
             _validate(broken, SCHEMA)
+
+
+# --- the registry --------------------------------------------------------------------
+
+
+def test_registry_pairs_each_media_processor_with_its_output_type() -> None:
+    # The fact names no processor (#861): the pairing is Processor's, kept here.
+    features, aligner = TRANSFORMS["audio_features"], TRANSFORMS["align"]
+    assert (features.fn, features.outcome, features.extra_inputs) == (
+        audio_features,
+        MediaOutcome,
+        0,
+    )
+    assert features.output_media_type == AUDIO_ENVELOPE_MEDIA_TYPE
+    assert (aligner.fn, aligner.outcome, aligner.extra_inputs) == (align, MediaOutcome, 1)
+    assert aligner.output_media_type == ALIGNMENT_MEDIA_TYPE
+
+
+def test_the_registry_is_co_cores_processor_vocabulary() -> None:
+    from typing import get_args
+
+    from co_core.pure.models.changes import ProcessorName
+
+    assert set(TRANSFORMS) == set(get_args(ProcessorName))
+
+
+def test_the_media_core_does_no_io(monkeypatch: pytest.MonkeyPatch) -> None:
+    import builtins
+    import socket as socket_module
+
+    def refuse(*_a: object, **_k: object) -> None:
+        raise AssertionError("the pure core did I/O")
+
+    reference, target = _golden("reference.envelope"), _golden("reference_aac.envelope")
+    monkeypatch.setattr(builtins, "open", refuse)
+    monkeypatch.setattr(socket_module, "socket", refuse)
+    audio_features(REFERENCE, "audio/ogg", {})
+    align(reference, None, SPEC, target)

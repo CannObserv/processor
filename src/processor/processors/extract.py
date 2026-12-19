@@ -38,6 +38,11 @@ class ExtractOutcome:
     spec_schema_version: int
     processor_version: str
 
+    @property
+    def output(self) -> bytes:
+        """The bytes to store: ``text``, by the name every outcome shares (#197)."""
+        return self.text
+
 
 def extract(raw: bytes, media_type: str | None, source_spec: dict) -> ExtractOutcome:
     """Extract canonical text from ``raw`` under one spec, dispatched on ``media_type``.
