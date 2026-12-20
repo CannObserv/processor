@@ -270,6 +270,22 @@ on `co-processor`.
   steps in `docs/DEPENDENCIES.md`, and Section 5's bullet, to every one.
 - No behaviour changes, and `processor_version` does not move.
 
+**Amended 2026-12-20 (a give-up is not a verdict, and failures name the build, processor#224, #225):**
+- The pin moves from 0.54.10 to **0.54.13** (D5, Sections 2, 5 and 7):
+  `processor_version` is `0.54.13+4`, and no golden moved, text or media.
+- A give-up at the handler's cap is now `attempts_exhausted`, not
+  `extraction_error` (cannobserv#887). It covers every attempt timing out,
+  crashing, returning something malformed, or raising outside the child.
+  `extraction_error` is the verdict only: the child ran the transform and it
+  raised. This revisits the 2026-10-17 boundary: a timeout still can't be told
+  from a document that defeats the parser, which is why the token says
+  "not known to be deterministic" rather than blaming either. An unmatched
+  `align` past 240 s is a give-up too (Section 4).
+- Every failure fact carries `processor_version`, and its outcome record logs
+  it from the fact (Section 4).
+- Notice to Watcher (CannObserv/watcher#535) and Archiver, not coordination:
+  both changes are additive (Section 5).
+
 ---
 
 ## Why a new service
@@ -601,7 +617,7 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
 | Input bytes gone, or the download fails its checksum (`DataCorruption`, amended 2026-09-30) | `input_unreadable`, terminal for the command (issuer re-fetches, capped) | yes |
 | Bytes hash ≠ `input_digest` | `input_digest_mismatch`, terminal | yes |
 | Extractor raises, including `MemoryError` under `RLIMIT_AS`, a JSON body co-core can't parse (`ValueError`, as for PDF and XML), and a spec co-core refuses (`UnsupportedExtractionError` since 0.32.0, cannobserv#523; on 0.51.1: `regex`, an empty `xpath` or `jsonpath`, an invalid `xpath`, `jsonpath` or CSS selector, an unknown algorithm, `xpath` on PDF / CSV / JSON, `css` on XML / PDF / CSV / JSON, `jsonpath` on anything but JSON, `ignore_selectors` on anything but HTML, an `include_description` that isn't a bool, and a true one on any algorithm but `full_page` or on any body but an RSS or Atom feed), amended 2026-10-12, 2026-10-20 and 2026-11-23. For the media transforms (amended 2026-12-18, processor#197): a spec `FeaturesSpec` / `AlignSpec` refuses or one naming another `algorithm_version` (`UnsupportedSpecError`), bytes libsndfile can't decode or not 16 kHz mono (`FeaturesInputError`), an input that isn't an envelope (`FeaturesFormatError`), envelopes of different versions or rates (`AlignInputError`); all `ValueError`s | `extraction_error`, terminal | yes |
-| Child timeout (its transform's: `extract` and `audio_features` 120 s, `align` 240 s; amended 2026-12-18) or crash | — | no; the 3rd attempt publishes `extraction_error`, terminal, and acks |
+| Child timeout (its transform's: `extract` and `audio_features` 120 s, `align` 240 s; amended 2026-12-18) or crash, a child that exits before reading its request (70, an import failure), a malformed result, or a non-transient raise inside the handler (the read, the store); amended 2026-12-20, processor#224 | — | no; the 3rd attempt publishes `attempts_exhausted`, terminal, and acks (`extraction_error` before co-core 0.54.13) |
 | A non-transient exception escaping the handler (a bug, or an ack or dead-letter refused), amended 2026-09-30, 2026-10-02, 2026-10-05 and 2026-10-17 | at the cap, `dead_lettered`, terminal, unless this entry's fact already went out (a fact published before a refused ack stands) | no; counted like a strike, and the 3rd attempt publishes, then dead-letters the entry with the exception as its reason. A dead-letter that does not land is retried alone, without running the command again (#28) |
 | GCS 5xx / 429 / timeout / auth; broker `NOPERM`; broker `OOM command not allowed`; broker `MISCONF` / `BUSY` / `MASTERDOWN` / `TRYAGAIN` / `CLUSTERDOWN` / `NOREPLICAS` (amended 2026-09-30) | — | no; the entry is reclaimed |
 | A non-transient publish failure (e.g. `WRONGTYPE`, or a bug in serialization), amended 2026-09-30, 2026-10-02, 2026-10-05 and 2026-10-17 | at the cap, `dead_lettered`, terminal, best effort (the same refusal usually refuses it too) | no; counted like a strike, and the 3rd attempt dead-letters the entry (retried alone if it does not land, #28) |
@@ -674,7 +690,9 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
   - **A third outstanding command, or a longer `align`,** breaks the bound.
     That needs a lower throttle, or co-core bounding the full-search fallback.
   - **An unmatched `align` longer than 240 s** fails terminally after three
-    timeouts: an `extraction_error` that the issuer reads as "no alignment".
+    timeouts: `attempts_exhausted` (amended 2026-12-20, processor#224), a
+    give-up, not the verdict "no alignment". Archiver's cache holds only
+    `extraction_error`, so a repeat issues again.
 - **The permanent store's grant** (amended 2026-12-18). Without
   `objectViewer` on `co-gcs-replicator` (CannObserv/cli#1558; granted
   2026-12-19, and the rule still holds if it is ever withdrawn):
@@ -699,9 +717,11 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
   - **The token** (cannobserv#536, co-core 0.37.0). Until 0.37.0 it was
     `extraction_error`, which reads as a bad spec when the fault is
     Processor's. `dead_lettered` is published only here. The handler's own cap
-    stays `extraction_error`: a timeout or crash can't be told from a document
-    that defeats the parser, and a raise outside the parser reads the same
-    (upstream's accepted limit). A Watcher that predates the token routes it
+    stayed `extraction_error` until co-core 0.54.13: a timeout or crash can't be
+    told from a document that defeats the parser, and a raise outside the
+    parser reads the same (upstream's accepted limit). Since then it is
+    `attempts_exhausted` (cannobserv#887, processor#224), which says the
+    outcome isn't known to be deterministic, and carries the accepted limit. A Watcher that predates the token routes it
     as it routes a give-up today; its processor-blaming route is watcher#386.
   - **No second failure fact.** It is skipped when this entry's fact already
     went out: a refused ack, or a dead-letter retried after the fact landed.
@@ -736,6 +756,8 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
   valid (processor#197). `extract_ms` times the child, whatever the transform.
   Once a complete fact exists, it adds `output_digest` (absent when `empty`),
   `output_size_bytes`, `empty` and `processor_version`, taken from that fact (#26).
+  A failure fact's record logs its `processor_version` too (amended 2026-12-20,
+  processor#225).
   A stored output also logs `output_created`: whether this call created the
   object, from co-core's `store_reporting` (cannobserv#530, #140; not `created`,
   a `LogRecord` attribute). It's a log signal, never a branch, because each
@@ -1106,13 +1128,13 @@ writing-plans for v1 there. Implementation happens on `co-processor`.
 
 ---
 
-## Contract quick reference (co-core 0.19.4–0.54.10, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, and the media transforms' additions, in 0.54.10)
+## Contract quick reference (co-core 0.19.4–0.54.13, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, the media transforms' additions, in 0.54.10, and `attempts_exhausted` with the failure fact's `processor_version`, in 0.54.13)
 
 | Need | Name | Module |
 |---|---|---|
 | Stream / group / DLQ | `CONTENT_PROCESS`, `CONTENT_DERIVED`, `group_name`, `dlq_name` | `co_core.pure.adapters.bus.streams` |
 | Decode | `from_wire` | `co_core.pure.adapters.bus.envelope` |
-| Command / facts | `ContentProcessCommand`, `ProcessingCompleteEmit`, `ProcessingFailedEmit`, `ProcessingFailureReason` (`dead_lettered` since 0.37.0) | `co_core.pure.models.changes` |
+| Command / facts | `ContentProcessCommand`, `ProcessingCompleteEmit`, `ProcessingFailedEmit`, `ProcessingFailureReason` (`dead_lettered` since 0.37.0, `attempts_exhausted` since 0.54.13); `ProcessingFailedEmit.processor_version` (since 0.54.13) | `co_core.pure.models.changes` |
 | Dispatch | `extractor_for_essence` | `co_core.pure.extract.dispatch` (needs the `extract` extra) |
 | Config | `extraction_config_from_spec` | `co_core.pure.extract.extraction_defaults` |
 | Refusal (0.32.0+) | `UnsupportedExtractionError` (a `ValueError`) | `co_core.pure.extract.errors` |
