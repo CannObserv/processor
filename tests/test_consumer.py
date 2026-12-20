@@ -249,8 +249,8 @@ async def test_a_foreign_event_is_dead_lettered(admin, bus, stores) -> None:
 
 
 async def test_three_strikes_then_a_terminal_failure(admin, bus, stores) -> None:
-    # The handler's own cap stays extraction_error: a timeout can't be told from a
-    # document that defeats the parser. dead_lettered is the DLQ path's (#21).
+    # The handler's own cap is attempts_exhausted: a give-up, not a verdict, and no DLQ
+    # entry (cannobserv#887, #224). dead_lettered is the DLQ path's (#21).
     async def timeout(*_a, **_k) -> ChildResult:
         return ChildResult(kind="timeout", detail="no result after 60s")
 
@@ -265,7 +265,8 @@ async def test_three_strikes_then_a_terminal_failure(admin, bus, stores) -> None
 
     (fact,) = await facts(admin)
     assert isinstance(fact, ProcessingFailedEvent)
-    assert (fact.reason, fact.terminal) == ("extraction_error", True)
+    assert (fact.reason, fact.terminal) == ("attempts_exhausted", True)
+    assert fact.processor_version == PROCESSOR_VERSION  # #225
     assert "attempt 3" in fact.detail
     assert (await group_info(admin))["pending"] == 0
 
@@ -476,6 +477,7 @@ async def test_an_escaping_exception_strikes_then_dead_letters(
     (fact,) = await facts(admin)
     assert isinstance(fact, ProcessingFailedEvent)
     assert (fact.command_id, fact.reason, fact.terminal) == ("cmd-1", "dead_lettered", True)
+    assert fact.processor_version == PROCESSOR_VERSION  # #225
     assert fact.detail.startswith("dead-lettered: gave up on attempt 3: KeyError")
 
 
@@ -658,8 +660,8 @@ async def test_a_failed_ack_at_the_cap_keeps_the_count(admin, bus, stores, monke
 
     assert (await group_info(admin))["pending"] == 0
     assert [(f.reason, "attempt 3" in f.detail) for f in await facts(admin)] == [
-        ("extraction_error", True),
-        ("extraction_error", True),
+        ("attempts_exhausted", True),
+        ("attempts_exhausted", True),
     ]
 
 

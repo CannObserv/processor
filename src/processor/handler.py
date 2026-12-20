@@ -10,11 +10,16 @@ handler decides; the consumer loop acts on the returned ``Disposition``:
   publish failure escapes instead, and the consumer caps it: at the cap it
   publishes ``publish_gave_up``'s terminal ``dead_lettered``, then dead-letters
   (#17, #21).
-- ``strike`` — the child timed out or crashed, or something unexpected raised:
-  nothing published, counted toward ``max_attempts``; on the last attempt the
-  handler publishes ``extraction_error`` instead and returns ``ack``. Not
-  ``dead_lettered``: a timeout or crash can't be told from a document that defeats
-  the parser (cannobserv#536's scope).
+- ``strike`` — the child timed out, crashed or returned something malformed, or
+  something unexpected raised: nothing published, counted toward ``max_attempts``;
+  on the last attempt the handler publishes ``attempts_exhausted`` instead and
+  returns ``ack`` (cannobserv#887, #224). A give-up, not a verdict: it depends on
+  host load and memory as well as the bytes. Not ``dead_lettered``, which is the
+  consumer's escape cap, with a DLQ entry. ``extraction_error`` is the verdict
+  only: the child ran the transform and it raised.
+
+Every failure fact carries ``processor_version`` (#225), and its outcome record
+logs it, as a complete fact's does.
 
 A download that fails its checksum (``DataCorruption``) is ``input_unreadable``.
 
@@ -60,6 +65,7 @@ from processor._contain import Containment
 from processor.child import ChildResult, transform_target
 from processor.errors import is_transient
 from processor.processors import TRANSFORMS, Transform
+from processor.processors.extract import PROCESSOR_VERSION
 from processor.stores import Stores
 
 Action = Literal["ack", "dead_letter", "leave_pending", "strike"]
@@ -159,10 +165,16 @@ async def handle(message: BusMessage, *, attempt: int, deps: Deps) -> Dispositio
             return Disposition(
                 "strike", "strike", detail, timings=timer.total(), log_fields=log_fields, **ids
             )
-        fact = _failed(command, deps, "extraction_error", f"gave up on attempt {attempt}: {detail}")
+        # A give-up, not a verdict: it depends on host load and memory as well as the
+        # bytes (cannobserv#887, #224). A raise in the child is the verdict.
+        fact = _failed(
+            command, deps, "attempts_exhausted", f"gave up on attempt {attempt}: {detail}"
+        )
 
     if isinstance(fact, ProcessingCompleteEmit):
         log_fields = {**log_fields, **_output_log_fields(fact, created)}
+    else:
+        log_fields = {**log_fields, "processor_version": fact.processor_version}
 
     since = time.monotonic()
     try:
@@ -338,7 +350,8 @@ async def publish_gave_up(command: ContentProcessCommand, deps: Deps, detail: st
     Without a fact, Watcher waits on the command: its reaper re-issues only once a
     later command is answered, and its health reads the silence as Processor down
     (#17, #20). ``dead_lettered`` (cannobserv#536, #21) says the fault is Processor's,
-    not the spec's or the bytes'.
+    not the spec's or the bytes'. The handler's own cap is ``attempts_exhausted``,
+    with no DLQ entry (#224).
     Raises whatever the publish raises; the consumer decides.
     """
     fact = _failed(command, deps, "dead_lettered", detail)
@@ -355,4 +368,6 @@ def _failed(
         reason=reason,
         terminal=True,
         detail=detail[:_DETAIL_MAX],
+        # Every failure names the build, so an issuer can tie a cached one to it (#225).
+        processor_version=PROCESSOR_VERSION,
     )

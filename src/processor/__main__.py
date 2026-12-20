@@ -198,7 +198,7 @@ async def _run(settings: Settings) -> int:
         return 1
     # The ABI check cannot see a child that fails for any other reason: an
     # allowlist refusal, or a library outside it. Every command would then crash
-    # three times, and the third publishes a terminal extraction_error for a
+    # three times, and the third publishes a terminal attempts_exhausted for a
     # healthy document (spec §4). Prove the child before taking any: each stack it
     # loads, the extractors and the media transforms' (#197). A media canary that
     # fails refuses the start, unlike the permanent store's preflight below: it is

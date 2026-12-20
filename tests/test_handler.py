@@ -328,10 +328,11 @@ async def test_extractor_raises(h: Harness, detail: str) -> None:
     [
         ChildResult(kind="timeout", detail="no result after 120s"),
         ChildResult(kind="crashed", detail="exit status -9", returncode=-9),
+        ChildResult(kind="ok", value=object()),  # not the transform's outcome type
     ],
-    ids=["timeout", "crash"],
+    ids=["timeout", "crash", "malformed"],
 )
-async def test_child_failures_strike_then_fail_on_the_last_attempt(
+async def test_child_failures_strike_then_give_up_on_the_last_attempt(
     h: Harness, result: ChildResult
 ) -> None:
     h.run_child = fixed_child(result)
@@ -341,15 +342,74 @@ async def test_child_failures_strike_then_fail_on_the_last_attempt(
         assert h.publisher.effects == []
     assert (await h.run(h.message(), attempt=3)).action == "ack"
     failure = h.only_failure()
-    assert failure.reason == "extraction_error"
-    assert "attempt 3" in failure.detail
+    # A give-up, not a verdict: it depends on host load and memory (cannobserv#887, #224).
+    assert failure.reason == "attempts_exhausted"
+    assert "gave up on attempt 3" in failure.detail
 
 
 async def test_an_unexpected_error_strikes_rather_than_looping(h: Harness) -> None:
     h.input_override = FlakyStore(h.input, method="open", exc=KeyError("bug"))
     assert (await h.run(h.message(), attempt=1)).action == "strike"
     assert (await h.run(h.message(), attempt=3)).action == "ack"
+    assert h.only_failure().reason == "attempts_exhausted"
+
+
+async def test_a_raise_in_the_child_is_a_verdict_on_any_attempt(h: Harness) -> None:
+    # The parser ran and raised: extraction_error, never attempts_exhausted (#224).
+    h.run_child = fixed_child(ChildResult(kind="raised", detail="ValueError: bad xref"))
+    assert (await h.run(h.message(), attempt=3)).action == "ack"
     assert h.only_failure().reason == "extraction_error"
+
+
+# --- every failure fact names the build (cannobserv#887, #225) -------------------------
+
+
+def _unsupported(h: Harness) -> BusMessage:
+    return h.message(store=False, processor="no-such-transform")
+
+
+def _invalid(h: Harness) -> BusMessage:
+    return h.message(store=False, input_uri="gs://elsewhere/blob.bin")
+
+
+def _unreadable(h: Harness) -> BusMessage:
+    return h.message(store=False)
+
+
+def _mismatch(h: Harness) -> BusMessage:
+    h.input_override = FlakyStore(h.input, method="open", returns=b"tampered")
+    return h.message()
+
+
+def _raised(h: Harness) -> BusMessage:
+    h.run_child = fixed_child(ChildResult(kind="raised", detail="ValueError: bad xref"))
+    return h.message()
+
+
+def _gave_up(h: Harness) -> BusMessage:
+    h.run_child = fixed_child(ChildResult(kind="timeout", detail="no result after 120s"))
+    return h.message()
+
+
+@pytest.mark.parametrize(
+    ("make", "reason"),
+    [
+        (_unsupported, "unsupported_processor"),
+        (_invalid, "invalid_input"),
+        (_unreadable, "input_unreadable"),
+        (_mismatch, "input_digest_mismatch"),
+        (_raised, "extraction_error"),
+        (_gave_up, "attempts_exhausted"),
+    ],
+    ids=lambda v: v if isinstance(v, str) else None,
+)
+async def test_every_failure_fact_names_the_build(h: Harness, make, reason: str) -> None:
+    disposition = await h.run(make(h), attempt=3)
+    fact = h.only_failure()
+    assert fact.reason == reason
+    assert fact.processor_version == PROCESSOR_VERSION
+    # The record says what was published, as a complete fact's does (spec §4).
+    assert disposition.log_fields["processor_version"] == PROCESSOR_VERSION
 
 
 # --- infrastructure: publish nothing, leave pending -----------------------------------
@@ -485,13 +545,16 @@ async def test_an_empty_record_has_no_output_digest(h: Harness) -> None:
 async def test_a_terminal_failure_record_names_its_input(h: Harness) -> None:
     disposition = await h.run(h.message(store=False))  # input_unreadable
     assert (disposition.action, disposition.reason) == ("ack", "input_unreadable")
-    assert disposition.log_fields == {"input_digest": hashlib.sha256(HTML).hexdigest()}
+    assert disposition.log_fields == {
+        "input_digest": hashlib.sha256(HTML).hexdigest(),
+        "processor_version": PROCESSOR_VERSION,  # from the fact (#225)
+    }
 
 
 async def test_an_input_digest_that_fails_validation_is_not_logged(h: Harness) -> None:
     disposition = await h.run(h.message(store=False, input_digest="../" + "a" * 61))
     assert disposition.reason == "invalid_input"
-    assert disposition.log_fields == {}
+    assert disposition.log_fields == {"processor_version": PROCESSOR_VERSION}
     assert "../" in disposition.detail  # the rejected value is still in the record
 
 
@@ -499,7 +562,10 @@ async def test_an_invalid_input_with_a_valid_digest_still_names_it(h: Harness) -
     # invalid_input for a foreign input_uri: the digest itself passed validation.
     disposition = await h.run(h.message(store=False, input_uri="gs://elsewhere/blob.bin"))
     assert disposition.reason == "invalid_input"
-    assert disposition.log_fields == {"input_digest": hashlib.sha256(HTML).hexdigest()}
+    assert disposition.log_fields == {
+        "input_digest": hashlib.sha256(HTML).hexdigest(),
+        "processor_version": PROCESSOR_VERSION,
+    }
 
 
 async def test_a_strike_record_names_the_input_that_struck(h: Harness) -> None:
@@ -530,6 +596,7 @@ async def test_publish_gave_up_publishes_one_terminal_dead_lettered(h: Harness) 
     assert (fact.reason, fact.terminal) == ("dead_lettered", True)
     assert fact.occurred_at == NOW
     assert fact.detail.startswith("dead-lettered: gave up on attempt 3: x")
+    assert fact.processor_version == PROCESSOR_VERSION  # every failure fact (#225)
     assert len(fact.detail) == 1000  # the same cap as every failure fact
 
 

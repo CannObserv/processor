@@ -336,7 +336,7 @@ def test_run_is_undumpable_before_it_reads_anything(env, monkeypatch) -> None:
 def test_run_refuses_to_start_when_the_canary_extraction_fails(env, monkeypatch, capsys) -> None:
     # CR 1: the ABI check misses a child that fails for any other reason (a library
     # outside the allowlist, as CI's libgcc_s did). Every command would then crash
-    # three times, and the third publishes a terminal extraction_error for a
+    # three times, and the third publishes a terminal attempts_exhausted for a
     # healthy document. One real extraction at boot, before anything else runs.
     seen: list[dict] = []
 
@@ -381,7 +381,7 @@ def test_the_canary_is_one_real_contained_extraction(env, monkeypatch) -> None:
 
 def test_run_refuses_to_start_when_the_media_canary_fails(env, monkeypatch, capsys) -> None:
     # A child that can't load numpy or libsndfile would crash every media command
-    # three times, then publish a terminal extraction_error for healthy media (#197).
+    # three times, then publish a terminal attempts_exhausted for healthy media (#197).
     seen: list[dict] = []
 
     async def media_broken(target, args, **kwargs) -> ChildResult:
