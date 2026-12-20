@@ -107,7 +107,8 @@ def test_the_default_timeouts_keep_watchers_line(monkeypatch: pytest.MonkeyPatch
     # CannObserv/watcher#504: Watcher holds a command silent for 1,800 s. A Watcher
     # command can wait behind Archiver's N outstanding commands, each retried up to
     # max_attempts times at its timeout, plus its own extraction (#197). At Archiver's
-    # throttle of N=2 (CannObserv/archiver#662) the defaults stay under that line.
+    # throttle of N=2 (CannObserv/archiver#662) the defaults stay under that line. N is
+    # Archiver's total across processors, not a cap per processor (spec §4, #226).
     monkeypatch.setenv("CO_PROCESSOR_BUS_URL", URL)
     s = Settings()
     archiver_throttle = 2

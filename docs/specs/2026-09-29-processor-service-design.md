@@ -254,6 +254,12 @@ on `co-processor`.
   CannObserv/archiver#662 slice C does both. No behaviour changes, and
   `processor_version` does not move.
 
+**Amended 2026-12-20 (Archiver's cap is a total, processor#226):**
+- Section 4's bound on Watcher's wait (N × `max_attempts` × T_max, plus one
+  extraction) now says what N counts: every outstanding Archiver command, across
+  every processor. Archiver confirmed its cap is total (CannObserv/archiver#693).
+- No behaviour changes, and `processor_version` does not move.
+
 ---
 
 ## Why a new service
@@ -643,6 +649,18 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
     `max_attempts` × T_max, plus its own extraction.
   - **The bound at Archiver's throttle** (N=2, CannObserv/archiver#662): 2 × 3
     × 240 + 120 = 1,560 s. `tests/test_settings.py` holds the defaults to it.
+  - **N is Archiver's total, across every processor** (amended 2026-12-20,
+    processor#226). It counts every outstanding Archiver command on
+    `content.process`, whatever its `processor`. A cap per processor would break
+    the bound at the third processor. Archiver's cap is total today: its
+    `open_command_count` counts every open `processing_commands` row, under
+    `ARCHIVER_PROCESSING_MAX_IN_FLIGHT` (CannObserv/archiver#693).
+    - Processor holds its half: the defaults, in `tests/test_settings.py`.
+    - Archiver holds the cap. Its test and ceiling citing this section are
+      CannObserv/archiver#693's.
+    - Triggered or recurring processing stays inside the bound only under that
+      total cap. More throughput is a separate stream with its own consumer, a
+      spec amendment, not a priority lane on this one.
   - **A third outstanding command, or a longer `align`,** breaks the bound.
     That needs a lower throttle, or co-core bounding the full-search fallback.
   - **An unmatched `align` longer than 240 s** fails terminally after three
