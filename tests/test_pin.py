@@ -28,7 +28,7 @@ import pytest
 
 from processor.processors.extract import LOCAL_GENERATION, PROCESSOR_VERSION
 
-EXPECTED = "0.54.10"
+EXPECTED = "0.54.13"
 ROOT = Path(__file__).resolve().parent.parent
 PINNED = ("co-core", "co-core-aio", "co-core-sync")
 SRC = ROOT / "src" / "processor"

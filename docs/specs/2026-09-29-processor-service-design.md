@@ -312,7 +312,7 @@ state and UI it should not have).
 | D2 | **Headless and stateless in v1**: no UI, no database. Idempotency is the write-if-absent store; correlation and dedupe are the issuer's (by `command_id`). |
 | D3 | **Own identities**: broker ACL user, GCS service account, bucket, tailnet tag. Observo's broker#62 `observo` user is stripped. |
 | D4 | **Own bucket** `gs://co-gcs-processor`, derived outputs only, so each reader's grant is a plain bucket-level `objectViewer`. *Amended 2026-11-15 (processor#130): was "Watcher's read grant"; Watcher's reader retired on watcher#420.* |
-| D5 | **co-core pinned exactly; Processor owns the pin** (0.54.10 today, processor#197). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
+| D5 | **co-core pinned exactly; Processor owns the pin** (0.54.13 today, processor#224). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
 | D6 | **Extraction runs in a killable child process** with a timeout and an address-space limit, never a thread. |
 | D7 | Broker `NOPERM` and `OOM` are **transient**; a reclaim **re-runs** the extraction (no dedupe key). |
 | D8 | **v1 scope is #629's requirements only.** |
@@ -355,7 +355,7 @@ processor-version pin on the command; no job API — the bus is the interface.
 | Thing | Value |
 |---|---|
 | Repo | `CannObserv/processor` — Python 3.12, uv, hatchling src layout |
-| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.54.10` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
+| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.54.13` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
 | CI | the index's token minted through WIF as `co-pypi-reader` (org var `GCP_WIF_PROVIDER`), as in the other cohort repos (amended 2026-11-06, #121) |
 | VM | exe.dev `co-processor`, 8 GB, default `exeuntu` image, tag `processor` |
 | Service | systemd unit `processor`: `MemoryMax` below VM RAM, `Restart=on-failure`, `OOMPolicy=continue` (Section 4). Runs as its own user `processor` (no sudo, not in `docker`, no home), from a read-only release at `/srv/processor/live` that `scripts/deploy.sh` builds from a commit on `origin/main` (amended 2026-10-06, #2: the cohort's release standard, broker#22 / status#9) |
@@ -800,7 +800,8 @@ reclaim re-running (not re-publishing) the extraction.
     version. `to_spec()` names it, which is why the issuer sends it whole. A
     spec that omits it is accepted, as co-core's model accepts it; refusing it
     would be a contract change, raised on CannObserv/archiver#662.
-- **co-core `==0.54.10`** since processor#197 (2026-12-18). Before it, `==0.51.1`
+- **co-core `==0.54.13`** since processor#224 (2026-12-20). Before it, `==0.54.10`
+  since processor#197 (2026-12-18), `==0.51.1`
   since processor#140 (2026-11-23), `==0.38.0`
   since processor#37 (2026-10-20), `==0.37.0` since processor#21 (2026-10-17),
   and `==0.32.0` since processor#29 (2026-10-12), the catch-up jump from 0.19.7,
@@ -809,6 +810,16 @@ reclaim re-running (not re-publishing) the extraction.
   from the first shadow command. Since D5's 2026-10-10 amendment, Watcher's lock
   no longer constrains this pin. Processor needs `GcsBlobStore` (0.19.3+), the
   `content.process` types (0.19.4) and `store_reporting` (0.41.0).
+  - **Across 0.54.10 → 0.54.13,** co-core's code moves in `models/changes.py`
+    and `streams.py` only (comments). No golden moved, text or media, and the
+    real corpus held. `processing_failed` gains `attempts_exhausted` and an
+    optional `processor_version` (cannobserv#887, processor#224, #225), both
+    additive: a consumer on an older co-core decodes the token as an opaque
+    terminal reason and drops the field. As with `dead_lettered`
+    (cannobserv#536), that is notice to Watcher, not coordination
+    (CannObserv/watcher#535). The media command gains `keep_originals` /
+    `kept_uri` (cannobserv#884), which Processor doesn't read. The lock moves
+    the three co-core packages only.
   - **Across 0.51.1 → 0.54.10,** what changes for `extract`:
     - **Unchanged.** `co_core.pure.extract`, `co_core_aio.bus` and the blob
       store drivers are byte-identical, so no golden moved and the real corpus
@@ -1022,7 +1033,7 @@ TDD, red first.
     compared with `co_core.pure.align` in-process. Its first run, on a real
     pair, is on processor#197.
 - **Pin test.** The lock's co-core equals the expected exact version and
-  `processor_version(LOCAL_GENERATION) == "0.54.10+4"` — a bump is a deliberate,
+  `processor_version(LOCAL_GENERATION) == "0.54.13+4"` — a bump is a deliberate,
   test-failing act. So is moving the extraction stack (Section 5, processor#71,
   processor#112, processor#138, processor#140).
 - **Shells — one test per Section 4 row.** Input/output stores: a local co-core
