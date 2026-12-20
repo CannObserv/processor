@@ -270,6 +270,22 @@ on `co-processor`.
   steps in `docs/DEPENDENCIES.md`, and Section 5's bullet, to every one.
 - No behaviour changes, and `processor_version` does not move.
 
+**Amended 2026-12-20 (a give-up is not a verdict, and failures name the build, processor#224, #225):**
+- The pin moves from 0.54.10 to **0.54.13** (D5, Sections 2, 5 and 7):
+  `processor_version` is `0.54.13+4`, and no golden moved, text or media.
+- A give-up at the handler's cap is now `attempts_exhausted`, not
+  `extraction_error` (cannobserv#887). It covers every attempt timing out,
+  crashing, returning something malformed, or raising outside the child.
+  `extraction_error` is the verdict only: the child ran the transform and it
+  raised. This revisits the 2026-10-17 boundary: a timeout still can't be told
+  from a document that defeats the parser, which is why the token says
+  "not known to be deterministic" rather than blaming either. An unmatched
+  `align` past 240 s is a give-up too (Section 4).
+- Every failure fact carries `processor_version`, and its outcome record logs
+  it from the fact (Section 4).
+- Notice to Watcher (CannObserv/watcher#535) and Archiver, not coordination:
+  both changes are additive (Section 5).
+
 ---
 
 ## Why a new service
@@ -312,7 +328,7 @@ state and UI it should not have).
 | D2 | **Headless and stateless in v1**: no UI, no database. Idempotency is the write-if-absent store; correlation and dedupe are the issuer's (by `command_id`). |
 | D3 | **Own identities**: broker ACL user, GCS service account, bucket, tailnet tag. Observo's broker#62 `observo` user is stripped. |
 | D4 | **Own bucket** `gs://co-gcs-processor`, derived outputs only, so each reader's grant is a plain bucket-level `objectViewer`. *Amended 2026-11-15 (processor#130): was "Watcher's read grant"; Watcher's reader retired on watcher#420.* |
-| D5 | **co-core pinned exactly; Processor owns the pin** (0.54.10 today, processor#197). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
+| D5 | **co-core pinned exactly; Processor owns the pin** (0.54.13 today, processor#224). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
 | D6 | **Extraction runs in a killable child process** with a timeout and an address-space limit, never a thread. |
 | D7 | Broker `NOPERM` and `OOM` are **transient**; a reclaim **re-runs** the extraction (no dedupe key). |
 | D8 | **v1 scope is #629's requirements only.** |
@@ -355,7 +371,7 @@ processor-version pin on the command; no job API — the bus is the interface.
 | Thing | Value |
 |---|---|
 | Repo | `CannObserv/processor` — Python 3.12, uv, hatchling src layout |
-| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.54.10` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
+| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.54.13` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
 | CI | the index's token minted through WIF as `co-pypi-reader` (org var `GCP_WIF_PROVIDER`), as in the other cohort repos (amended 2026-11-06, #121) |
 | VM | exe.dev `co-processor`, 8 GB, default `exeuntu` image, tag `processor` |
 | Service | systemd unit `processor`: `MemoryMax` below VM RAM, `Restart=on-failure`, `OOMPolicy=continue` (Section 4). Runs as its own user `processor` (no sudo, not in `docker`, no home), from a read-only release at `/srv/processor/live` that `scripts/deploy.sh` builds from a commit on `origin/main` (amended 2026-10-06, #2: the cohort's release standard, broker#22 / status#9) |
@@ -601,7 +617,7 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
 | Input bytes gone, or the download fails its checksum (`DataCorruption`, amended 2026-09-30) | `input_unreadable`, terminal for the command (issuer re-fetches, capped) | yes |
 | Bytes hash ≠ `input_digest` | `input_digest_mismatch`, terminal | yes |
 | Extractor raises, including `MemoryError` under `RLIMIT_AS`, a JSON body co-core can't parse (`ValueError`, as for PDF and XML), and a spec co-core refuses (`UnsupportedExtractionError` since 0.32.0, cannobserv#523; on 0.51.1: `regex`, an empty `xpath` or `jsonpath`, an invalid `xpath`, `jsonpath` or CSS selector, an unknown algorithm, `xpath` on PDF / CSV / JSON, `css` on XML / PDF / CSV / JSON, `jsonpath` on anything but JSON, `ignore_selectors` on anything but HTML, an `include_description` that isn't a bool, and a true one on any algorithm but `full_page` or on any body but an RSS or Atom feed), amended 2026-10-12, 2026-10-20 and 2026-11-23. For the media transforms (amended 2026-12-18, processor#197): a spec `FeaturesSpec` / `AlignSpec` refuses or one naming another `algorithm_version` (`UnsupportedSpecError`), bytes libsndfile can't decode or not 16 kHz mono (`FeaturesInputError`), an input that isn't an envelope (`FeaturesFormatError`), envelopes of different versions or rates (`AlignInputError`); all `ValueError`s | `extraction_error`, terminal | yes |
-| Child timeout (its transform's: `extract` and `audio_features` 120 s, `align` 240 s; amended 2026-12-18) or crash | — | no; the 3rd attempt publishes `extraction_error`, terminal, and acks |
+| Child timeout (its transform's: `extract` and `audio_features` 120 s, `align` 240 s; amended 2026-12-18) or crash, a child that exits before reading its request (70, an import failure), a malformed result, or a non-transient raise inside the handler (the read, the store); amended 2026-12-20, processor#224 | — | no; the 3rd attempt publishes `attempts_exhausted`, terminal, and acks (`extraction_error` before co-core 0.54.13) |
 | A non-transient exception escaping the handler (a bug, or an ack or dead-letter refused), amended 2026-09-30, 2026-10-02, 2026-10-05 and 2026-10-17 | at the cap, `dead_lettered`, terminal, unless this entry's fact already went out (a fact published before a refused ack stands) | no; counted like a strike, and the 3rd attempt publishes, then dead-letters the entry with the exception as its reason. A dead-letter that does not land is retried alone, without running the command again (#28) |
 | GCS 5xx / 429 / timeout / auth; broker `NOPERM`; broker `OOM command not allowed`; broker `MISCONF` / `BUSY` / `MASTERDOWN` / `TRYAGAIN` / `CLUSTERDOWN` / `NOREPLICAS` (amended 2026-09-30) | — | no; the entry is reclaimed |
 | A non-transient publish failure (e.g. `WRONGTYPE`, or a bug in serialization), amended 2026-09-30, 2026-10-02, 2026-10-05 and 2026-10-17 | at the cap, `dead_lettered`, terminal, best effort (the same refusal usually refuses it too) | no; counted like a strike, and the 3rd attempt dead-letters the entry (retried alone if it does not land, #28) |
@@ -674,7 +690,9 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
   - **A third outstanding command, or a longer `align`,** breaks the bound.
     That needs a lower throttle, or co-core bounding the full-search fallback.
   - **An unmatched `align` longer than 240 s** fails terminally after three
-    timeouts: an `extraction_error` that the issuer reads as "no alignment".
+    timeouts: `attempts_exhausted` (amended 2026-12-20, processor#224), a
+    give-up, not the verdict "no alignment". Archiver's cache holds only
+    `extraction_error`, so a repeat issues again.
 - **The permanent store's grant** (amended 2026-12-18). Without
   `objectViewer` on `co-gcs-replicator` (CannObserv/cli#1558; granted
   2026-12-19, and the rule still holds if it is ever withdrawn):
@@ -699,9 +717,11 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
   - **The token** (cannobserv#536, co-core 0.37.0). Until 0.37.0 it was
     `extraction_error`, which reads as a bad spec when the fault is
     Processor's. `dead_lettered` is published only here. The handler's own cap
-    stays `extraction_error`: a timeout or crash can't be told from a document
-    that defeats the parser, and a raise outside the parser reads the same
-    (upstream's accepted limit). A Watcher that predates the token routes it
+    stayed `extraction_error` until co-core 0.54.13: a timeout or crash can't be
+    told from a document that defeats the parser, and a raise outside the
+    parser reads the same (upstream's accepted limit). Since then it is
+    `attempts_exhausted` (cannobserv#887, processor#224), which says the
+    outcome isn't known to be deterministic, and carries the accepted limit. A Watcher that predates the token routes it
     as it routes a give-up today; its processor-blaming route is watcher#386.
   - **No second failure fact.** It is skipped when this entry's fact already
     went out: a refused ack, or a dead-letter retried after the fact landed.
@@ -736,6 +756,8 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
   valid (processor#197). `extract_ms` times the child, whatever the transform.
   Once a complete fact exists, it adds `output_digest` (absent when `empty`),
   `output_size_bytes`, `empty` and `processor_version`, taken from that fact (#26).
+  A failure fact's record logs its `processor_version` too (amended 2026-12-20,
+  processor#225).
   A stored output also logs `output_created`: whether this call created the
   object, from co-core's `store_reporting` (cannobserv#530, #140; not `created`,
   a `LogRecord` attribute). It's a log signal, never a branch, because each
@@ -800,7 +822,8 @@ reclaim re-running (not re-publishing) the extraction.
     version. `to_spec()` names it, which is why the issuer sends it whole. A
     spec that omits it is accepted, as co-core's model accepts it; refusing it
     would be a contract change, raised on CannObserv/archiver#662.
-- **co-core `==0.54.10`** since processor#197 (2026-12-18). Before it, `==0.51.1`
+- **co-core `==0.54.13`** since processor#224 (2026-12-20). Before it, `==0.54.10`
+  since processor#197 (2026-12-18), `==0.51.1`
   since processor#140 (2026-11-23), `==0.38.0`
   since processor#37 (2026-10-20), `==0.37.0` since processor#21 (2026-10-17),
   and `==0.32.0` since processor#29 (2026-10-12), the catch-up jump from 0.19.7,
@@ -809,6 +832,16 @@ reclaim re-running (not re-publishing) the extraction.
   from the first shadow command. Since D5's 2026-10-10 amendment, Watcher's lock
   no longer constrains this pin. Processor needs `GcsBlobStore` (0.19.3+), the
   `content.process` types (0.19.4) and `store_reporting` (0.41.0).
+  - **Across 0.54.10 → 0.54.13,** co-core's code moves in `models/changes.py`
+    and `streams.py` only (comments). No golden moved, text or media, and the
+    real corpus held. `processing_failed` gains `attempts_exhausted` and an
+    optional `processor_version` (cannobserv#887, processor#224, #225), both
+    additive: a consumer on an older co-core decodes the token as an opaque
+    terminal reason and drops the field. As with `dead_lettered`
+    (cannobserv#536), that is notice to Watcher, not coordination
+    (CannObserv/watcher#535). The media command gains `keep_originals` /
+    `kept_uri` (cannobserv#884), which Processor doesn't read. The lock moves
+    the three co-core packages only.
   - **Across 0.51.1 → 0.54.10,** what changes for `extract`:
     - **Unchanged.** `co_core.pure.extract`, `co_core_aio.bus` and the blob
       store drivers are byte-identical, so no golden moved and the real corpus
@@ -1022,7 +1055,7 @@ TDD, red first.
     compared with `co_core.pure.align` in-process. Its first run, on a real
     pair, is on processor#197.
 - **Pin test.** The lock's co-core equals the expected exact version and
-  `processor_version(LOCAL_GENERATION) == "0.54.10+4"` — a bump is a deliberate,
+  `processor_version(LOCAL_GENERATION) == "0.54.13+4"` — a bump is a deliberate,
   test-failing act. So is moving the extraction stack (Section 5, processor#71,
   processor#112, processor#138, processor#140).
 - **Shells — one test per Section 4 row.** Input/output stores: a local co-core
@@ -1095,13 +1128,13 @@ writing-plans for v1 there. Implementation happens on `co-processor`.
 
 ---
 
-## Contract quick reference (co-core 0.19.4–0.54.10, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, and the media transforms' additions, in 0.54.10)
+## Contract quick reference (co-core 0.19.4–0.54.13, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, the media transforms' additions, in 0.54.10, and `attempts_exhausted` with the failure fact's `processor_version`, in 0.54.13)
 
 | Need | Name | Module |
 |---|---|---|
 | Stream / group / DLQ | `CONTENT_PROCESS`, `CONTENT_DERIVED`, `group_name`, `dlq_name` | `co_core.pure.adapters.bus.streams` |
 | Decode | `from_wire` | `co_core.pure.adapters.bus.envelope` |
-| Command / facts | `ContentProcessCommand`, `ProcessingCompleteEmit`, `ProcessingFailedEmit`, `ProcessingFailureReason` (`dead_lettered` since 0.37.0) | `co_core.pure.models.changes` |
+| Command / facts | `ContentProcessCommand`, `ProcessingCompleteEmit`, `ProcessingFailedEmit`, `ProcessingFailureReason` (`dead_lettered` since 0.37.0, `attempts_exhausted` since 0.54.13); `ProcessingFailedEmit.processor_version` (since 0.54.13) | `co_core.pure.models.changes` |
 | Dispatch | `extractor_for_essence` | `co_core.pure.extract.dispatch` (needs the `extract` extra) |
 | Config | `extraction_config_from_spec` | `co_core.pure.extract.extraction_defaults` |
 | Refusal (0.32.0+) | `UnsupportedExtractionError` (a `ValueError`) | `co_core.pure.extract.errors` |
