@@ -66,7 +66,7 @@ STACK_MOVED = (
     "The extraction stack moved: {moved}. processor_version can't see it, and Watcher "
     "reads a moved fingerprint under an unchanged version as a content change. Outside "
     "a co-core bump, bump LOCAL_GENERATION and GENERATION; either way update "
-    "EXTRACTION_STACK, and give Watcher notice (spec §5; DEPENDENCIES.md, Extraction "
+    "EXTRACTION_STACK, and give each issuer notice (spec §5; DEPENDENCIES.md, Extraction "
     "dependencies; processor#71)."
 )
 
@@ -211,3 +211,74 @@ def test_processor_never_resolves_a_dispatch_essence() -> None:
         "restore it to the contract (spec §5, D5; AGENTS.md; DEPENDENCIES.md step 4; "
         "processor#57)."
     )
+
+
+# Each processor's issuer (processor#227). A bump moves ``processor_version`` on every
+# fact, so every issuer hears of it: Watcher re-baselines on it, and Archiver caches
+# successes without it in the key (CannObserv/cli#1556). A new processor names its
+# issuer here, and the notice steps below must then name that issuer too.
+ISSUER_OF = {"extract": "Watcher", "audio_features": "Archiver", "align": "Archiver"}
+DEPENDENCIES = ROOT / "docs" / "DEPENDENCIES.md"
+SPEC = ROOT / "docs" / "specs" / "2026-09-29-processor-service-design.md"
+
+
+def _section(text: str, heading: str) -> str:
+    # The body under ``heading`` (a whole line), up to the next heading of its level.
+    level = heading.split(" ", 1)[0]
+    lines = text.splitlines()
+    start = lines.index(heading) + 1
+    end = next(
+        (i for i in range(start, len(lines)) if lines[i].startswith(f"{level} ")), len(lines)
+    )
+    return "\n".join(lines[start:end])
+
+
+def _notice_steps(section: str) -> list[str]:
+    # Each numbered "**Notice …**" step, with its indented continuation lines.
+    steps: list[list[str]] = []
+    current: list[str] | None = None
+    for line in section.splitlines():
+        if line[:1].isdigit() and "**Notice" in line:
+            current = [line]
+            steps.append(current)
+        elif current is not None and line.startswith("   "):
+            current.append(line)
+        else:
+            current = None
+    return ["\n".join(step) for step in steps]
+
+
+def test_every_processor_names_its_issuer() -> None:
+    from processor.processors import TRANSFORMS
+
+    assert ISSUER_OF.keys() == TRANSFORMS.keys(), (
+        "A processor was added or removed: name its issuer in ISSUER_OF, and make every "
+        "bump notice reach it (DEPENDENCIES.md; spec §5; processor#227)."
+    )
+
+
+@pytest.mark.parametrize("heading", ["## Bumping co-core", "## Extraction dependencies"])
+def test_every_bump_notice_reaches_every_issuer(heading: str) -> None:
+    steps = _notice_steps(_section(DEPENDENCIES.read_text(), heading))
+    assert len(steps) == 1, f"{heading}: expected one numbered **Notice** step, got {steps}"
+    missing = sorted({i for i in ISSUER_OF.values() if i not in steps[0]})
+    assert not missing, (
+        f"{heading}'s notice step names no {missing}: every issuer hears of a "
+        "processor_version move (processor#227)."
+    )
+
+
+def test_the_bump_notice_names_moved_media_goldens() -> None:
+    (step,) = _notice_steps(_section(DEPENDENCIES.read_text(), "## Bumping co-core"))
+    assert "media golden" in step, (
+        "Archiver's notice names every moved media golden: it keeps processor_version "
+        "out of its cache key (CannObserv/cli#1556; processor#227)."
+    )
+
+
+def test_the_spec_gives_every_issuer_notice() -> None:
+    section = _section(SPEC.read_text(), "## Section 5 — versioning and the co-core pin")
+    bullets = [b for b in section.split("\n  - ") if b.startswith("**gives each issuer notice**")]
+    assert len(bullets) == 1, "spec §5: expected one '**gives each issuer notice**' bullet"
+    missing = sorted({i for i in ISSUER_OF.values() if i not in bullets[0]})
+    assert not missing, f"spec §5's notice bullet names no {missing} (processor#227)."

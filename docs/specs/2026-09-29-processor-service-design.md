@@ -260,6 +260,16 @@ on `co-processor`.
   every processor. Archiver confirmed its cap is total (CannObserv/archiver#693).
 - No behaviour changes, and `processor_version` does not move.
 
+**Amended 2026-12-20 (bump notice reaches every issuer, processor#227):**
+- A move of `processor_version` gives notice to **each issuer**, Archiver as
+  well as Watcher (D5, Section 5). Archiver caches successes without
+  `processor_version` in its key (CannObserv/cli#1556), so the notice is how
+  it learns that a media output moved: it names every moved media golden, or
+  says none moved (CannObserv/archiver#693).
+- `tests/test_pin.py` names each processor's issuer and holds both notice
+  steps in `docs/DEPENDENCIES.md`, and Section 5's bullet, to every one.
+- No behaviour changes, and `processor_version` does not move.
+
 ---
 
 ## Why a new service
@@ -302,7 +312,7 @@ state and UI it should not have).
 | D2 | **Headless and stateless in v1**: no UI, no database. Idempotency is the write-if-absent store; correlation and dedupe are the issuer's (by `command_id`). |
 | D3 | **Own identities**: broker ACL user, GCS service account, bucket, tailnet tag. Observo's broker#62 `observo` user is stripped. |
 | D4 | **Own bucket** `gs://co-gcs-processor`, derived outputs only, so each reader's grant is a plain bucket-level `objectViewer`. *Amended 2026-11-15 (processor#130): was "Watcher's read grant"; Watcher's reader retired on watcher#420.* |
-| D5 | **co-core pinned exactly; Processor owns the pin** (0.54.10 today, processor#197). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives Watcher notice whenever `processor_version` moves**, because Watcher re-baselines on it. Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
+| D5 | **co-core pinned exactly; Processor owns the pin** (0.54.10 today, processor#197). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
 | D6 | **Extraction runs in a killable child process** with a timeout and an address-space limit, never a thread. |
 | D7 | Broker `NOPERM` and `OOM` are **transient**; a reclaim **re-runs** the extraction (no dedupe key). |
 | D8 | **v1 scope is #629's requirements only.** |
@@ -756,7 +766,7 @@ reclaim re-running (not re-publishing) the extraction.
     an unchanged `processor_version`, and Watcher's Option A reads a moved
     fingerprint under an unchanged version as a content change, notified.
     `tests/test_pin.py` holds the stack's versions in the lock and the venv.
-  - A move gives Watcher notice, as a co-core bump does, with the evidence of
+  - A move gives each issuer notice, as a co-core bump does, with the evidence of
     what moved. At a co-core bump the stack may move with it; the version moves
     anyway, so the generation stays.
   - **`LOCAL_GENERATION = 4`** since processor#138: soupsieve 2.10 → 4.1.1 for
@@ -868,9 +878,13 @@ reclaim re-running (not re-publishing) the extraction.
     Every moved digest is listed in the bump note, as a deliberate re-baseline;
   - passes the real corpus (`real/`) unchanged, or the bump note says which
     fingerprints moved;
-  - **gives Watcher notice**, because `processor_version` moves. Watcher's
-    Option A re-baselines silently on a processor change alone and audits it as
-    `check.rebaselined`;
+  - **gives each issuer notice**, because `processor_version` moves (amended
+    2026-12-20, processor#227):
+    - Watcher's Option A re-baselines silently on a processor change alone and
+      audits it as `check.rebaselined`;
+    - Archiver caches successes without `processor_version` in the key
+      (CannObserv/cli#1556), so its notice names every moved media golden, or
+      says none moved;
   - **is coordinated with Watcher** only when it changes the contract: the
     `content.process` / `content.derived` models or `canonical_text`
     semantics.
