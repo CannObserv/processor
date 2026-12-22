@@ -29,8 +29,10 @@ on:
 permissions:
   contents: read
 
+# Grouped as ci.yml is, and for its reason: a PR by branch, anything else by
+# commit, so no run on main is cancelled for waiting (#206).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.head_ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
