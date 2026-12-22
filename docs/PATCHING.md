@@ -86,7 +86,7 @@ The record's contents are the skill's [reboot-and-record.md](../skills/patching-
 
 ### The patch-due check
 
-**patching-hosts' own** (#199, gregoryfoster/skills#625; the skill's [due.md](../skills/patching-hosts/references/due.md) is the procedure). `patching-hosts-due.service`, hourly at `:00:30` as root, reads the cadence from the host's own run history (`probe.sh --cadence-only`: the knob, the `/var/backups/patching-hosts-*` run directories and the markers; no apt), so a run counts whoever ran it, the operator included. It checks in to Status's `co-processor-patching` (`01M6RKA237BX5MMWH0CM4V599E`, tenant `co-processor`, status#95; interval 3600, grace 5400, renotify 86400) and never starts a run. It replaced `processor patching` (#113), which counted only a record posted as a comment (the operator's were issues then), and was off from #168.
+**patching-hosts' own** (#199, gregoryfoster/skills#625; the skill's [due.md](../skills/patching-hosts/references/due.md) is the procedure). `patching-hosts-due.service`, hourly at `:00:30` as root, reads the cadence from the host's own run history (`probe.sh --cadence-only`: the knob, the `/var/backups/patching-hosts-*` run directories and the markers; no apt), so a run counts whoever ran it, the operator included. It checks in to Status's `co-processor-patching` (`01M6RKA237BX5MMWH0CM4V599E`, tenant `co-processor`, status#95; interval 3600, grace 5400, renotify 86400) and never starts a run. It replaced `processor patching` (#113), which counted only a record comment, and was off from #168.
 
 | Kind | Status | When |
 |---|---|---|
