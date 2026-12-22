@@ -276,15 +276,15 @@ wheels = [
 
 [[package]]
 name = "co-core"
-version = "0.54.13"
+version = "0.55.0"
 source = { registry = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" }
 dependencies = [
     { name = "dateparser" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.54.13.tar.gz", hash = "sha256:ac4d7c82efd222421acfca1a07d6aa5a0fd4582ecc9aac6e0f017fdeea3b4e40" }
+sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.55.0.tar.gz", hash = "sha256:566f6d89a52eba9eaa5a69f830b1ded81e7b2808a2809ac2b1d3098107ae490b" }
 wheels = [
-    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.54.13-py3-none-any.whl", hash = "sha256:c437f26abd87fee1d83b67453c6fc73198cbbb19afd008cf24b2b38d8a0c1456" },
+    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.55.0-py3-none-any.whl", hash = "sha256:2fd295ef3341f19aa1cbb65f037b53dcd338ce1e87af9d2b2d2f9ed533cbf1ce" },
 ]
 
 [package.optional-dependencies]
@@ -304,15 +304,15 @@ extract = [
 
 [[package]]
 name = "co-core-aio"
-version = "0.54.13"
+version = "0.55.0"
 source = { registry = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" }
 dependencies = [
     { name = "co-core" },
     { name = "httpx" },
 ]
-sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-aio/co_core_aio-0.54.13.tar.gz", hash = "sha256:fb4396af77f05a96501464c229dfe10fe20b61f931a33245167556a6fa721959" }
+sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-aio/co_core_aio-0.55.0.tar.gz", hash = "sha256:c57d4aec11ac8374db6182775af9afb1602f7571379350e3fde5ff669dcdf56f" }
 wheels = [
-    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-aio/co_core_aio-0.54.13-py3-none-any.whl", hash = "sha256:f39e5c229739a90c97353de2b5c566f8e9045ad50433eec802671fd52343f868" },
+    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-aio/co_core_aio-0.55.0-py3-none-any.whl", hash = "sha256:fde7e055631d1f6574e135877bb840293a82b2296c3e5897cb3e8afe9f46f865" },
 ]
 
 [package.optional-dependencies]
@@ -322,16 +322,16 @@ bus = [
 
 [[package]]
 name = "co-core-sync"
-version = "0.54.13"
+version = "0.55.0"
 source = { registry = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" }
 dependencies = [
     { name = "co-core" },
     { name = "requests" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-sync/co_core_sync-0.54.13.tar.gz", hash = "sha256:e8a0ed5f74b4d53c8fc292c165f2ccf4ae7651c1f99783183104fe64d23a6327" }
+sdist = { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-sync/co_core_sync-0.55.0.tar.gz", hash = "sha256:baafbef20b32c00ed7fc04739d05be2c71ad4e19e1b1271f1646db5b6e8473e6" }
 wheels = [
-    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-sync/co_core_sync-0.54.13-py3-none-any.whl", hash = "sha256:5b32a5423d6fbd15d7e98a6e27b53622f5ca448794fa904689ed259120e40b56" },
+    { url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core-sync/co_core_sync-0.55.0-py3-none-any.whl", hash = "sha256:8318b197f05a35db9d75964dd0229746a6f792aaccf1ae1488272dde5c33b825" },
 ]
 
 [package.optional-dependencies]
@@ -970,9 +970,9 @@ lint = [
 
 [package.metadata]
 requires-dist = [
-    { name = "co-core", extras = ["extract", "align"], specifier = "==0.54.13", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
-    { name = "co-core-aio", extras = ["bus"], specifier = "==0.54.13", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
-    { name = "co-core-sync", extras = ["gcs"], specifier = "==0.54.13", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
+    { name = "co-core", extras = ["extract", "align"], specifier = "==0.55.0", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
+    { name = "co-core-aio", extras = ["bus"], specifier = "==0.55.0", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
+    { name = "co-core-sync", extras = ["gcs"], specifier = "==0.55.0", index = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/" },
     { name = "google-api-core", specifier = ">=2.27,<3" },
     { name = "google-auth", specifier = ">=2,<3" },
     { name = "google-cloud-storage", specifier = ">=3,<4" },

@@ -169,8 +169,14 @@ def test_features_refuse_an_algorithm_version_they_do_not_run(spec: dict) -> Non
         audio_features(REFERENCE, "audio/ogg", spec)
 
 
-def test_align_refuses_an_algorithm_version_it_does_not_run() -> None:
-    spec = SPEC | {"algorithm_version": ALIGN_ALGORITHM_VERSION + 1}
+@pytest.mark.parametrize(
+    "delta",
+    [1, -1],
+    # Older: at a version bump, the issuer that has not moved yet (#233).
+    ids=["newer", "older"],
+)
+def test_align_refuses_an_algorithm_version_it_does_not_run(delta: int) -> None:
+    spec = SPEC | {"algorithm_version": ALIGN_ALGORITHM_VERSION + delta}
     with pytest.raises(UnsupportedSpecError, match="algorithm_version"):
         align(_golden("reference.envelope"), None, spec, _golden("reference_aac.envelope"))
 
