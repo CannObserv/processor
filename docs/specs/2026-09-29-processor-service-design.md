@@ -296,8 +296,8 @@ on `co-processor`.
   an `align` spec naming version 1 is refused, a terminal `extraction_error`
   (Section 4). Processor moves first so that those refusals are cached under
   the version-1 fingerprint, which nothing asks for afterwards.
-- Notice to Watcher and Archiver (CannObserv/archiver#712), not coordination:
-  the contract didn't move.
+- Notice to Watcher (CannObserv/watcher#394) and Archiver
+  (CannObserv/archiver#712), not coordination: the contract didn't move.
 
 ---
 
