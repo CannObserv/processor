@@ -1,6 +1,6 @@
 """``posture scheduled``: nothing patches the host between runs (#168).
 
-The cohort operator's weekly run takes everything, ``-security`` included, so the apt
+Each of the cohort operator's runs takes everything, ``-security`` included, so the apt
 timers stay masked and ``APT::Periodic::Enable`` reads ``0``: the image's own state,
 from its ``docker-disable-periodic-update``, once #113's ``processor-periodic`` is gone.
 A timer left on would run ``unattended-upgrade`` between runs, and ``apply.sh``

@@ -134,8 +134,8 @@ The script and its workflow:
 - **Where a finding goes:** every finding is `uv lock --upgrade-package <name>` plus a `[tool.uv] constraint-dependencies` floor with its check in `tests/test_lock_floors.py`, so a later re-lock can't undo it. Where co-core's own requirement caps the fix, the floor is an override instead (§ Extraction dependencies, #138). A package in the extraction stack also bumps `LOCAL_GENERATION`, with the notice: § Extraction dependencies (#71 did both for pypdf). Re-locks touch `uv.lock`, so deploy after the merge.
 
 What the window doesn't cover:
-- A disclosure mid-week waits for the next window, at most 7 days. Between windows, `audit.yml` alone sees it.
-- A skipped window means no read that week, and no reading says so. A run without step 9 leaves the class in its other probes' `not_read`.
+- A disclosure mid-week waits for the next window, Tuesday or Friday, at most 4 days. Between windows, `audit.yml` alone sees it.
+- A skipped window means no read until the next window's run, and no reading says so. A run without step 9 leaves the class in its other probes' `not_read`.
 - A unit moved off the lock would read clean: the probe finds trees only through `WorkingDirectory=`, and one with no lockfile still reads complete. That is the test's case.
 - The run never re-locks. A finding there goes to "Where a finding goes", above, outside the window.
 
