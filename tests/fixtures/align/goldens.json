@@ -1,13 +1,13 @@
 {
-  "align_algorithm_version": 1,
-  "co_core": "0.54.13",
+  "align_algorithm_version": 2,
+  "co_core": "0.55.0",
   "features_algorithm_version": 1,
   "generated_by": "scripts/gen_align_goldens.py (co-core's align API, direct; #197)",
   "host": "co-processor",
   "inputs_from": "cannobserv tests/co_core/pure/align/fixtures at v0.54.10, verbatim",
   "numpy": "2.5.5",
   "sha256": {
-    "alignment.json": "3b32c49722197bd9b055a346459c62ef281430f0508dabc0d40885bf9a2af97d",
+    "alignment.json": "d45b50ec672875bc0a7515b5daa297dceddae9e06a43c555c5ab2cae6e12098f",
     "reference.envelope": "e4831b6450c8765702e414e90a8f7e1c34a7bf2abf24b55b73d2acc5eeda70e1",
     "reference.opus": "1e533b2db8ad6ba2c1a5dd6fb590ce118ddcf573455f6a922d2d4316e737a6f9",
     "reference_aac.envelope": "6947198ef49bf369d71c3364af4871a1dd614b739c169c0e206d9b41624fd477",
@@ -15,7 +15,7 @@
   },
   "soundfile": "0.14.0",
   "spec": {
-    "algorithm_version": 1,
+    "algorithm_version": 2,
     "boundary_span_ms": 30000,
     "hop_ms": 2500,
     "max_mad_ms": 20,
