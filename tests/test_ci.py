@@ -372,6 +372,16 @@ def test_the_resolver_interpolates_and_keeps_a_whole_values_type() -> None:
     assert _resolve("${{ github.event_name == 'push' }}", context) is True
 
 
+@pytest.mark.parametrize("literal", [True, False])
+def test_a_literal_cancel_in_progress_reads_as_itself(tmp_path: Path, literal: bool) -> None:
+    """A YAML boolean is no expression: `false` must not read as the truthy 'False' (CR 1)."""
+    workflow = tmp_path / "w.yml"
+    workflow.write_text(
+        yaml.safe_dump({"name": "W", "concurrency": {"group": "g", "cancel-in-progress": literal}})
+    )
+    assert _concurrency(workflow, "push", "a" * 40)[1] is literal
+
+
 # The workflows a push to main runs, each with the non-PR events that reach it (#206).
 # A push and a dispatch both take `github.sha`: head_ref is a PR's alone.
 CONCURRENT = pytest.mark.parametrize(("workflow", "event"), [
@@ -383,7 +393,9 @@ CONCURRENT = pytest.mark.parametrize(("workflow", "event"), [
 ])  # fmt: skip
 
 
-def _concurrency(workflow: str, event: str, sha: str, head_ref: str = "") -> tuple[str, bool]:
+def _concurrency(
+    workflow: str | Path, event: str, sha: str, head_ref: str = ""
+) -> tuple[str, bool]:
     """The group and cancel-in-progress one run of ``workflow`` gets."""
     spec = yaml.safe_load((WORKFLOW.parent / workflow).read_text())
     github = {"workflow": spec["name"], "event_name": event, "sha": sha}
@@ -392,7 +404,9 @@ def _concurrency(workflow: str, event: str, sha: str, head_ref: str = "") -> tup
         github["head_ref"] = head_ref
     context = {"github": github}
     group = _resolve(spec["concurrency"]["group"], context)
-    cancel = _resolve(str(spec["concurrency"]["cancel-in-progress"]), context)
+    cancel = spec["concurrency"]["cancel-in-progress"]
+    if isinstance(cancel, str):  # an expression; a YAML boolean is already the value
+        cancel = _resolve(cancel, context)
     return str(group), bool(cancel)
 
 
