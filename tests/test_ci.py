@@ -294,7 +294,9 @@ _PY = {
 _LITERALS = {"true": "True", "false": "False", "null": "''"}
 
 
-def _evaluate(expression: str, context: dict) -> bool:
+def _value(expression: str, context: dict) -> object:
+    """An expression's value: ``a || b`` is the first truthy operand, as on Actions."""
+
     def lookup(path: str) -> object:
         value: object = context
         for key in path.split("."):
@@ -324,7 +326,22 @@ def _evaluate(expression: str, context: dict) -> bool:
         else:
             out.append(f"_lookup({found['name']!r})")
     names = {"__builtins__": {}, "_lookup": lookup, "_starts_with": starts_with}
-    return bool(eval("".join(out), names))  # noqa: S307 - our own workflow's text
+    return eval("".join(out), names)  # noqa: S307 - our own workflow's text
+
+
+def _evaluate(expression: str, context: dict) -> bool:
+    return bool(_value(expression, context))
+
+
+# One `${{ … }}`: a whole value is the expression's value, else each is interpolated.
+_EXPRESSION = re.compile(r"\$\{\{((?:(?!\}\}).)*)\}\}")
+
+
+def _resolve(text: str, context: dict) -> object:
+    whole = _EXPRESSION.fullmatch(text.strip())
+    if whole:
+        return _value(whole[1], context)
+    return _EXPRESSION.sub(lambda m: str(_value(m[1], context)), text)
 
 
 @pytest.mark.parametrize(("expression", "expected"), [
@@ -345,6 +362,65 @@ def test_the_evaluator_refuses_a_bare_not() -> None:
     read, so ``!a == b`` is refused rather than misread."""
     with pytest.raises(AssertionError, match="only before"):
         _evaluate("!github.event_name == 'push'", {"github": {"event_name": "push"}})
+
+
+def test_the_resolver_interpolates_and_keeps_a_whole_values_type() -> None:
+    context = {"github": {"workflow": "CI", "sha": "abc", "event_name": "push"}}
+    assert _resolve("${{ github.workflow }}-${{ github.head_ref || github.sha }}", context) == (
+        "CI-abc"
+    )
+    assert _resolve("${{ github.event_name == 'push' }}", context) is True
+
+
+# The workflows a push to main runs, each with the non-PR events that reach it (#206).
+# A push and a dispatch both take `github.sha`: head_ref is a PR's alone.
+CONCURRENT = pytest.mark.parametrize(("workflow", "event"), [
+    ("ci.yml", "push"),
+    ("ci.yml", "workflow_dispatch"),
+    ("audit.yml", "push"),
+    ("audit.yml", "workflow_dispatch"),
+    ("audit.yml", "schedule"),
+])  # fmt: skip
+
+
+def _concurrency(workflow: str, event: str, sha: str, head_ref: str = "") -> tuple[str, bool]:
+    """The group and cancel-in-progress one run of ``workflow`` gets."""
+    spec = yaml.safe_load((WORKFLOW.parent / workflow).read_text())
+    github = {"workflow": spec["name"], "event_name": event, "sha": sha}
+    github["ref"] = "refs/pull/1/merge" if head_ref else "refs/heads/main"
+    if head_ref:
+        github["head_ref"] = head_ref
+    context = {"github": github}
+    group = _resolve(spec["concurrency"]["group"], context)
+    cancel = _resolve(str(spec["concurrency"]["cancel-in-progress"]), context)
+    return str(group), bool(cancel)
+
+
+@CONCURRENT
+def test_each_commit_on_main_has_a_group_of_its_own(workflow: str, event: str) -> None:
+    """GitHub keeps one pending run per group, whatever cancel-in-progress says: two
+    commits pushed while a run is in progress would cancel the first one's pending run,
+    which scripts/deploy.sh then refuses as `cancelled` (#34 CR 1, reversed by #206)."""
+    first, cancels = _concurrency(workflow, event, "a" * 40)
+    second, _ = _concurrency(workflow, event, "b" * 40)
+    assert first != second
+    assert not cancels, "a run on main is never cancelled for a newer one"
+
+
+@pytest.mark.parametrize("workflow", ["ci.yml", "audit.yml"])
+def test_a_prs_runs_share_a_group_and_cancel_the_superseded(workflow: str) -> None:
+    first, cancels = _concurrency(workflow, "pull_request", "a" * 40, head_ref="206-x")
+    second, _ = _concurrency(workflow, "pull_request", "b" * 40, head_ref="206-x")
+    assert first == second
+    assert cancels
+
+
+@CONCURRENT
+def test_a_pr_never_shares_a_group_with_main(workflow: str, event: str) -> None:
+    """The same commit's PR run and push run (an FF merge) stay apart."""
+    pr, _ = _concurrency(workflow, "pull_request", "a" * 40, head_ref="206-x")
+    main, _ = _concurrency(workflow, event, "a" * 40)
+    assert pr != main
 
 
 def _job_run(
