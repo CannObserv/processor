@@ -382,15 +382,27 @@ def test_a_literal_cancel_in_progress_reads_as_itself(tmp_path: Path, literal: b
     assert _concurrency(workflow, "push", "a" * 40)[1] is literal
 
 
-# The workflows a push to main runs, each with the non-PR events that reach it (#206).
-# A push and a dispatch both take `github.sha`: head_ref is a PR's alone.
-CONCURRENT = pytest.mark.parametrize(("workflow", "event"), [
-    ("ci.yml", "push"),
-    ("ci.yml", "workflow_dispatch"),
-    ("audit.yml", "push"),
-    ("audit.yml", "workflow_dispatch"),
-    ("audit.yml", "schedule"),
-])  # fmt: skip
+# Every workflow a push to main runs, with each trigger it has but a PR's, read from its
+# `on:` (#206), so a trigger added later is held too. A push, a dispatch and a schedule
+# all take `github.sha`: head_ref is a PR's alone.
+GROUPED = ("ci.yml", "audit.yml")
+PR_EVENTS = {"pull_request", "pull_request_target"}
+
+
+def _main_events(workflow: str) -> list[str]:
+    triggers = yaml.safe_load((WORKFLOW.parent / workflow).read_text())[True]  # `on:`
+    return [event for event in triggers if event not in PR_EVENTS]
+
+
+CONCURRENT = pytest.mark.parametrize(
+    ("workflow", "event"), [(w, e) for w in GROUPED for e in _main_events(w)]
+)
+
+
+def test_the_cases_cover_each_workflows_main_triggers() -> None:
+    """Guard the guard: what `on:` lists today, so an empty read cannot pass quietly."""
+    assert _main_events("ci.yml") == ["push", "workflow_dispatch"]
+    assert _main_events("audit.yml") == ["push", "schedule", "workflow_dispatch"]
 
 
 def _concurrency(
@@ -421,7 +433,7 @@ def test_each_commit_on_main_has_a_group_of_its_own(workflow: str, event: str) -
     assert not cancels, "a run on main is never cancelled for a newer one"
 
 
-@pytest.mark.parametrize("workflow", ["ci.yml", "audit.yml"])
+@pytest.mark.parametrize("workflow", GROUPED)
 def test_a_prs_runs_share_a_group_and_cancel_the_superseded(workflow: str) -> None:
     first, cancels = _concurrency(workflow, "pull_request", "a" * 40, head_ref="206-x")
     second, _ = _concurrency(workflow, "pull_request", "b" * 40, head_ref="206-x")
