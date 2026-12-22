@@ -10,12 +10,14 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs on the same PR; never cancel a run in progress on main.
-# GitHub still keeps one pending run per group: a push to main while another's
-# run is pending cancels that pending one, which scripts/deploy.sh then refuses
-# as `cancelled` (re-run it; #34 CR 1).
+# A PR's runs share its branch's group and cancel the superseded. Anything else
+# (push, dispatch) is grouped by its commit, not main's ref (#206): GitHub keeps
+# one pending run per group whatever cancel-in-progress says, so with one group
+# for main, two pushes while a run is in progress cancelled the first one's
+# pending run, which scripts/deploy.sh then refused as `cancelled`. #34 CR 1 kept
+# that cost; the owner reversed it (2026-12-19). tests/test_ci.py pins this.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.head_ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

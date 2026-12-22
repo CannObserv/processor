@@ -294,7 +294,9 @@ _PY = {
 _LITERALS = {"true": "True", "false": "False", "null": "''"}
 
 
-def _evaluate(expression: str, context: dict) -> bool:
+def _value(expression: str, context: dict) -> object:
+    """An expression's value: ``a || b`` is the first truthy operand, as on Actions."""
+
     def lookup(path: str) -> object:
         value: object = context
         for key in path.split("."):
@@ -324,7 +326,22 @@ def _evaluate(expression: str, context: dict) -> bool:
         else:
             out.append(f"_lookup({found['name']!r})")
     names = {"__builtins__": {}, "_lookup": lookup, "_starts_with": starts_with}
-    return bool(eval("".join(out), names))  # noqa: S307 - our own workflow's text
+    return eval("".join(out), names)  # noqa: S307 - our own workflow's text
+
+
+def _evaluate(expression: str, context: dict) -> bool:
+    return bool(_value(expression, context))
+
+
+# One `${{ … }}`: a whole value is the expression's value, else each is interpolated.
+_EXPRESSION = re.compile(r"\$\{\{((?:(?!\}\}).)*)\}\}")
+
+
+def _resolve(text: str, context: dict) -> object:
+    whole = _EXPRESSION.fullmatch(text.strip())
+    if whole:
+        return _value(whole[1], context)
+    return _EXPRESSION.sub(lambda m: str(_value(m[1], context)), text)
 
 
 @pytest.mark.parametrize(("expression", "expected"), [
@@ -345,6 +362,92 @@ def test_the_evaluator_refuses_a_bare_not() -> None:
     read, so ``!a == b`` is refused rather than misread."""
     with pytest.raises(AssertionError, match="only before"):
         _evaluate("!github.event_name == 'push'", {"github": {"event_name": "push"}})
+
+
+def test_the_resolver_interpolates_and_keeps_a_whole_values_type() -> None:
+    context = {"github": {"workflow": "CI", "sha": "abc", "event_name": "push"}}
+    assert _resolve("${{ github.workflow }}-${{ github.head_ref || github.sha }}", context) == (
+        "CI-abc"
+    )
+    assert _resolve("${{ github.event_name == 'push' }}", context) is True
+
+
+@pytest.mark.parametrize("literal", [True, False])
+def test_a_literal_cancel_in_progress_reads_as_itself(tmp_path: Path, literal: bool) -> None:
+    """A YAML boolean is no expression: `false` must not read as the truthy 'False' (CR 1)."""
+    workflow = tmp_path / "w.yml"
+    workflow.write_text(
+        yaml.safe_dump({"name": "W", "concurrency": {"group": "g", "cancel-in-progress": literal}})
+    )
+    assert _concurrency(workflow, "push", "a" * 40)[1] is literal
+
+
+# Every workflow a push to main runs, with each trigger it has but a PR's, read from its
+# `on:` (#206), so a trigger added later is held too. A push, a dispatch and a schedule
+# all take `github.sha`: head_ref is a PR's alone.
+GROUPED = ("ci.yml", "audit.yml")
+PR_EVENTS = {"pull_request", "pull_request_target"}
+
+
+def _main_events(workflow: str) -> list[str]:
+    triggers = yaml.safe_load((WORKFLOW.parent / workflow).read_text())[True]  # `on:`
+    return [event for event in triggers if event not in PR_EVENTS]
+
+
+CONCURRENT = pytest.mark.parametrize(
+    ("workflow", "event"), [(w, e) for w in GROUPED for e in _main_events(w)]
+)
+
+
+def test_the_cases_cover_each_workflows_main_triggers() -> None:
+    """Guard the guard: what `on:` lists today, so an empty read cannot pass quietly."""
+    assert _main_events("ci.yml") == ["push", "workflow_dispatch"]
+    assert _main_events("audit.yml") == ["push", "schedule", "workflow_dispatch"]
+
+
+def _concurrency(
+    workflow: str | Path, event: str, sha: str, head_ref: str = ""
+) -> tuple[str, bool]:
+    """The group and cancel-in-progress one run of ``workflow`` gets."""
+    spec = yaml.safe_load((WORKFLOW.parent / workflow).read_text())
+    github = {"workflow": spec["name"], "event_name": event, "sha": sha}
+    github["ref"] = "refs/pull/1/merge" if head_ref else "refs/heads/main"
+    if head_ref:
+        github["head_ref"] = head_ref
+    context = {"github": github}
+    group = _resolve(spec["concurrency"]["group"], context)
+    cancel = spec["concurrency"]["cancel-in-progress"]
+    if isinstance(cancel, str):  # an expression; a YAML boolean is already the value
+        cancel = _resolve(cancel, context)
+    return str(group), bool(cancel)
+
+
+@CONCURRENT
+def test_each_commit_on_main_has_a_group_of_its_own(workflow: str, event: str) -> None:
+    """GitHub keeps one pending run per group, whatever cancel-in-progress says: two
+    commits pushed while a run is in progress would cancel the first one's pending run,
+    which scripts/deploy.sh then refuses as `cancelled` (#34 CR 1, reversed by #206)."""
+    first, cancels = _concurrency(workflow, event, "a" * 40)
+    second, _ = _concurrency(workflow, event, "b" * 40)
+    assert first != second
+    assert not cancels, "a run on main is never cancelled for a newer one"
+
+
+@pytest.mark.parametrize("workflow", GROUPED)
+def test_a_prs_runs_share_a_group_and_cancel_the_superseded(workflow: str) -> None:
+    first, cancels = _concurrency(workflow, "pull_request", "a" * 40, head_ref="206-x")
+    second, _ = _concurrency(workflow, "pull_request", "b" * 40, head_ref="206-x")
+    assert first == second
+    assert cancels
+
+
+@CONCURRENT
+def test_a_pr_never_shares_a_group_with_main(workflow: str, event: str) -> None:
+    """A PR's group is named for its branch, main's for a commit: they never meet, even
+    at one commit."""
+    pr, _ = _concurrency(workflow, "pull_request", "a" * 40, head_ref="206-x")
+    main, _ = _concurrency(workflow, event, "a" * 40)
+    assert pr != main
 
 
 def _job_run(
