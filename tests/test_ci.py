@@ -443,7 +443,8 @@ def test_a_prs_runs_share_a_group_and_cancel_the_superseded(workflow: str) -> No
 
 @CONCURRENT
 def test_a_pr_never_shares_a_group_with_main(workflow: str, event: str) -> None:
-    """The same commit's PR run and push run (an FF merge) stay apart."""
+    """A PR's group is named for its branch, main's for a commit: they never meet, even
+    at one commit."""
     pr, _ = _concurrency(workflow, "pull_request", "a" * 40, head_ref="206-x")
     main, _ = _concurrency(workflow, event, "a" * 40)
     assert pr != main
