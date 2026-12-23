@@ -154,7 +154,7 @@ co-core is pinned `==`, and Processor owns the pin (spec D5, §5; amended 2026-1
    uv run --no-project python scripts/co_pypi_closure_diff.py <old> <new> --wheels "$T"
    ```
 
-   Then update the pin in `pyproject.toml` (all three names) and `EXPECTED` in `tests/test_pin.py`, and `bash scripts/co-pypi.sh uv lock --upgrade-package co-core --upgrade-package co-core-aio --upgrade-package co-core-sync`, never `--upgrade`.
+   Then update the pin in `pyproject.toml` (all three names) and `EXPECTED` in `tests/test_pin.py`, then run `bash scripts/co-pypi.sh uv lock --upgrade-package co-core --upgrade-package co-core-aio --upgrade-package co-core-sync`, never `--upgrade`.
    - **The lock carries the digests.** Each co-core file gets its sha256 from the index, and `uv sync --locked` refuses a miss. cannobserv's publish run fails unless the index lists every file under its local sha256 (from v0.41.0, CannObserv/cannobserv#554).
    - **Check the diff:** each co-core `source` is the index URL, and nothing outside the bump moved. A moved extraction-stack package belongs to the bump (§ Extraction dependencies).
    - **Drop an override the new co-core makes redundant.** `tests/test_lock_floors.py` fails when co-core's own requirement admits an `override-dependencies` floor: remove the entry and its `OVERRIDDEN` row. Keep the floor as a constraint if co-core's own is lower, or as a `CO_CORE_FLOORED` row if co-core's own holds it (a test checks that it still does). #140 did this for soupsieve: co-core 0.51.1 declares `>=4.1,<5` itself (#138's override).
