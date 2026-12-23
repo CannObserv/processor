@@ -44,7 +44,7 @@ gh api repos/<owner>/<action>/git/ref/tags/<tag> --jq '.object.type + " " + .obj
 - **Settings → Code security** (operator reading, 2026-10-29, #80; security updates re-read 2026-11-03, #112):
   - Dependency graph: **on**. It is the `Graph Update: uv in /.` run on each push, and opens nothing.
   - Dependabot alerts: **on**. These are the operator's.
-  - Dependabot security updates: **on**, and left on (operator, 2026-11-03, #112). A security update ignores `dependabot.yml`: it is a `uv` job (`"command":"security"`) per advisory. Since #121, co-core resolves from the co-pypi index, which the updater should read over OIDC through the org registry `PYTHON_INDEX_OIDC_GCP` once this repository (ID `1396635239`) is admitted (cannobserv `docs/DEPENDABOT.md`, step 3). Proven 2026-11-07, after admission: a temporary `uv` version entry allowing co-core alone, run [42338249411](https://github.com/CannObserv/processor/actions/runs/42338249411), logged `registered gcp OIDC credentials for python index`, PyPI's 404, `authenticating request with OIDC token (host: us-west1-python.pkg.dev)`, `200` and `Latest version is 0.41.0`; its `uv lock` fetched all three co-core wheels the same way. It opened nothing: `co-core-aio==0.38.0 depends on co-core>=0.38,<0.39`, so a proposal must move the three names together (#121). The entry was then removed.
+  - Dependabot security updates: **on**, and left on (operator, 2026-11-03, #112). A security update ignores `dependabot.yml`: it is a `uv` job (`"command":"security"`) per advisory. Since #121, co-core resolves from the co-pypi index, which the updater reads over OIDC through the org registry `PYTHON_INDEX_OIDC_GCP`; this repository (ID `1396635239`) is admitted (cannobserv `docs/DEPENDABOT.md`, step 3). Proven 2026-11-07: a temporary `uv` version entry allowing co-core alone, run [42338249411](https://github.com/CannObserv/processor/actions/runs/42338249411), logged `registered gcp OIDC credentials for python index`, PyPI's 404, `authenticating request with OIDC token (host: us-west1-python.pkg.dev)`, `200` and `Latest version is 0.41.0`; its `uv lock` fetched all three co-core wheels the same way. It opened nothing: `co-core-aio==0.38.0 depends on co-core>=0.38,<0.39`, so a proposal must move the three names together (#121).
   - **A security PR lands by hand,** never as proposed. Add the `[tool.uv] constraint-dependencies` floor and its `tests/test_lock_floors.py` row in the same merge (an `override-dependencies` entry where co-core caps the fix: § Extraction dependencies); in the extraction stack, bump `LOCAL_GENERATION` too ([§ The lock audit](#the-lock-audit)'s "Where a finding goes"). Then check the proposed `uv.lock`: every co-core `source` is still the index URL. Dependabot's lookup asks PyPI first, and the co-core names are unclaimed there (DEPENDABOT.md's accepted limit; CannObserv/replicator#169).
 
   No test can see these settings, and our token gets 403 on both APIs. Re-read them in the UI whenever the repo's security settings change.
@@ -145,13 +145,13 @@ What the window doesn't cover:
 
 co-core is pinned `==`, and Processor owns the pin (spec D5, §5; amended 2026-10-10, #47). Until watcher#350 it was in lockstep with Watcher. A bump changes `processor_version` on every fact, and each issuer acts on it (#227):
 
-1. Diff the import closure (#202): what Processor loads, at both versions, for the PR. Read each `changed` file ([pin-moves.md](../skills-vendor/gregoryfoster-skills/skills/deploying-releases/references/pin-moves.md)):
+1. Diff the import closure (#202): what Processor loads, at both versions. The report goes in the PR. **Never post `--diff`'s output:** it prints co-core's private source, and this repo is public. Use it locally, to read each `changed` file ([pin-moves.md](../skills-vendor/gregoryfoster-skills/skills/deploying-releases/references/pin-moves.md)):
 
    ```bash
    T="$(mktemp -d)"
    bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py \
      --dest "$T" --version <old> --version <new> co-core co-core-aio co-core-sync
-   uv run --no-project python scripts/co_pypi_closure_diff.py <old> <new> --wheels "$T" --diff
+   uv run --no-project python scripts/co_pypi_closure_diff.py <old> <new> --wheels "$T"
    ```
 
    Then update the pin in `pyproject.toml` (all three names) and `EXPECTED` in `tests/test_pin.py`, and `bash scripts/co-pypi.sh uv lock --upgrade-package co-core --upgrade-package co-core-aio --upgrade-package co-core-sync`, never `--upgrade`.
