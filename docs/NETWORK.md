@@ -122,7 +122,7 @@ Since #168 (`sudo tailscale set --ssh`, 2026-12-03T23:59Z), the cohort operator'
 Measured here, 2026-12-23 18:57Z, 20 min after a broker reboot:
 
 - `tailscale status`: `active; relay "sfo"` on `broker`.
-- `tailscale ping -c 3 broker`: three pongs `via DERP(sfo)` in 1–2 ms, then `direct connection not established` and exit 1. The pongs are the health check; the last line and the exit code are not a fault.
+- `tailscale ping -c 3 broker`: three pongs `via DERP(sfo)` in 1–2 ms, then `direct connection not established` and exit 1. The pongs show that the path works; the last line and the exit code aren't a fault.
 - tailscaled's journal: the last direct path to `broker` was logged at 2026-12-18 20:00:08Z, 8 s before that day's boot, and none since. `status` and `index` have gone direct since that boot, so UDP works.
 
 A direct broker path in an older entry on this page is history.
