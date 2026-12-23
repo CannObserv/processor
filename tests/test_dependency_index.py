@@ -159,23 +159,30 @@ def test_the_wrappers_group_is_locked_and_needs_nothing_from_the_index():
     assert all(p["source"].get("registry") != URL for n in closure for p in by_name[n])
 
 
+@pytest.fixture
+def minter():
+    """The installed ``scripts/co_pypi_token.py``, loaded from its path."""
+    spec = importlib.util.spec_from_file_location(
+        "co_pypi_token_here", REPO / "scripts" / "co_pypi_token.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class TestTheSharedWrapperHere:
-    def test_the_minter_reads_the_deploy_hosts_key(self):
+    def test_the_minter_reads_the_deploy_hosts_key(self, minter):
         """root:exedev 640 in a root:exedev 750 directory (operator, 2026-11-06).
         The set's default would be /etc/processor/, which is root 700, the
         service's: exedev, who deploys, can't read there."""
-        spec = importlib.util.spec_from_file_location(
-            "co_pypi_token_here", REPO / "scripts" / "co_pypi_token.py"
-        )
-        minter = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(minter)
         assert minter.key_path({}) == KEY
         assert minter.key_path({"GOOGLE_APPLICATION_CREDENTIALS": "/other.json"}) == KEY
 
-    def test_a_deploys_uv_settings_pass_the_allowlist(self, tmp_path):
+    def test_a_deploys_uv_settings_pass_both_allowlists(self, minter, tmp_path):
         """``scripts/deploy.sh`` runs the wrapper in a release with these two set.
         Dropped, UV_LINK_MODE's default hardlinks the release to uv's cache, and
-        its chmod reaches every dev venv (CR 11). A secret beside them is dropped."""
+        its chmod reaches every dev venv (CR 11). A secret beside them is dropped.
+        Two filters: the shell's, then the minter's for the uv it execs."""
         deploy = (REPO / "scripts" / "deploy.sh").read_text()
         assert "UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never bash" in deploy
         stubs, release = tmp_path / "bin", tmp_path / "release"
@@ -184,14 +191,15 @@ class TestTheSharedWrapperHere:
         log = tmp_path / "uv.log"
         (stubs / "uv").write_text(f'#!/bin/bash\n{{ pwd; echo "$@"; env; }} >{log}\n')
         (stubs / "uv").chmod(0o755)
+        given = {
+            "PATH": f"{stubs}:/usr/bin:/bin",
+            "UV_LINK_MODE": "copy",
+            "UV_PYTHON_DOWNLOADS": "never",
+            "GH_TOKEN": "not-for-uv",
+        }
         result = subprocess.run(
             ["bash", str(REPO / "scripts" / "co-pypi.sh"), "uv", "sync", "--locked"],
-            env={
-                "PATH": f"{stubs}:/usr/bin:/bin",
-                "UV_LINK_MODE": "copy",
-                "UV_PYTHON_DOWNLOADS": "never",
-                "GH_TOKEN": "not-for-uv",
-            },
+            env=given,
             capture_output=True,
             text=True,
             cwd=release,
@@ -203,3 +211,5 @@ class TestTheSharedWrapperHere:
         assert argv.endswith(" uv sync --locked")
         assert {"UV_LINK_MODE=copy", "UV_PYTHON_DOWNLOADS=never"} <= set(environ)
         assert not [line for line in environ if line.startswith("GH_TOKEN=")]
+        kept = {k: v for k, v in given.items() if k != "GH_TOKEN"}
+        assert minter.child_environment(given) == kept
