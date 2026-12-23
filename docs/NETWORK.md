@@ -117,7 +117,7 @@ Since #168 (`sudo tailscale set --ssh`, 2026-12-03T23:59Z), the cohort operator'
 
 ## The path to the broker
 
-**Relayed through Tailscale's DERP `sfo`, and that's normal** (#240). It has been since the 2026-12-18 restart, and no setting on this VM restores a direct path. The broker accepted it as the steady state on 2026-12-23: the cause and the decision are on CannObserv/broker#219.
+**Relayed through Tailscale's DERP `sfo`, and that's normal** (#240). It has been since the 2026-12-18 restart. The broker accepted it as the steady state on 2026-12-23, and by its reading no setting on this VM restores a direct path: the cause and the decision are on CannObserv/broker#219.
 
 Measured here, 2026-12-23 18:57Z, 20 min after a broker reboot:
 
