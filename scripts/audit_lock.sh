@@ -40,7 +40,7 @@ fi
 section="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-CannObserv/processor}/blob/main/docs/DEPENDENCIES.md#extraction-dependencies"
 routing="Where a finding goes ($section):
 - every finding: \`uv lock --upgrade-package NAME\`, plus a \`[tool.uv] constraint-dependencies\` floor checked in tests/test_lock_floors.py, so a later re-lock cannot undo it;
-- in the extraction stack too (pypdf, lxml, bs4, html5lib, openpyxl, ...; \`EXTRACTION_STACK\` in tests/test_pin.py): bump \`LOCAL_GENERATION\`, with its notice to Watcher."
+- in the extraction stack too (pypdf, lxml, bs4, html5lib, openpyxl, ...; \`EXTRACTION_STACK\` in tests/test_pin.py): bump \`LOCAL_GENERATION\`, with its notice to Watcher and Archiver."
 
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
 	token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')

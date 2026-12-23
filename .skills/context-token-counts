@@ -4,11 +4,11 @@
 # repo-wide figure in .skills/context-token-ratio, falling back to it for a
 # file never counted exactly or since drifted far from the size recorded here.
 14091 5980 AGENTS.md
-24898 10015 docs/DEPENDENCIES.md
+24755 9992 docs/DEPENDENCIES.md
 24051 9691 docs/DEPLOYMENT.md
 19742 8131 docs/MONITORING.md
 16274 6564 docs/NETWORK.md
-23482 9508 docs/PATCHING.md
-21328 9096 docs/PROVISIONING.md
-22343 8996 docs/SKILLS.md
+24461 9847 docs/PATCHING.md
+21349 9112 docs/PROVISIONING.md
+23694 9535 docs/SKILLS.md
 11638 4463 docs/SOCRATICODE.md
