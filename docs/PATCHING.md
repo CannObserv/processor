@@ -72,7 +72,7 @@ uv run pytest tests/test_needrestart.py tests/test_tailscaled.py tests/test_apt_
 
 **Deploys don't wait for a window** (operator, 2026-10-26, #77). The skill's policy.md says a deploy that restarts a declared `service` takes one (gregoryfoster/skills#366). Here `scripts/deploy.sh` runs after each merge, as before: it restarts `processor` alone, verifies the new build and switches back on failure ([§ Deploy a change](DEPLOYMENT.md#deploy-a-change-scriptsdeploysh)). A merge that lands during a run is deployed after its post-boot checks, so a flap stays attributable.
 
-**The record** is a comment on the day's issue here (`records CannObserv/processor`), `Patch day <date>: co-processor`, from Tue 2026-12-29 at the earliest (#234). Until the operator's side is live, Fri 2026-12-25 included, each run's record is an issue of its own, `Patch run record: co-processor, <date>`.
+**The record** is a comment on the day's issue here (`records CannObserv/processor`), `Patch day <date>: co-processor`, from Fri 2026-12-25's run (#234). Earlier records are issues of their own, `Patch run record: co-processor, <date>`.
 - **The operator opens the issue** the day before (Mon, Thu), after 12:00Z, with the owner's token: window, lane, knob commit, pending counts by class. A day with nothing due here gets none.
 - **Before the launch** (12:00Z on the day), which plans again: the 11:40Z report has landed, and any knob change is on `main`. Questions go on the issue.
 - **Each run's record is a comment there,** a same-day re-plan's included, first line `## Patch run record: co-processor`. A run with no issue gets one with its record.
