@@ -131,7 +131,7 @@ A direct broker path in an older entry on this page is history.
 
 **The rule** (operator, 2026-10-23, #67): "A tailnet flap gets an issue only if it delays a command, pages, or outlasts liveness's 900 s grace. Any other flap is logged on the epic with its window and signature."
 
-A flap is the tailnet path to `broker` going away for minutes while tailscaled keeps running. The consumer backs off and retries, with no restart (MONITORING.md § Liveness). It has ridden out both flaps so far:
+A flap is the tailnet path to `broker` going away for minutes while tailscaled keeps running. The consumer backs off and retries, with no restart (MONITORING.md § Liveness). It has ridden out both flaps so far. Both predate the relayed path, so the first one's churn between direct and DERP isn't a pattern to look for now:
 
 | Window | What it was | Processor |
 |---|---|---|
