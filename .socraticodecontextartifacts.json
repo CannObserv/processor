@@ -38,7 +38,7 @@
     {
       "name": "network-doc",
       "path": "./docs/NETWORK.md",
-      "description": "The tailnet path to the broker: Tailscale DNS, tailscaled's OOM rank and boot ordering, tailnet flaps."
+      "description": "The tailnet path to the broker: Tailscale DNS, tailscaled's OOM rank and boot ordering, the DERP-relayed path that is normal, tailnet flaps."
     },
     {
       "name": "skills-doc",
