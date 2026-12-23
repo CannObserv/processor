@@ -103,7 +103,7 @@ scripts/deploy.sh [<build>]              # ship: CI green, then build a release 
 - [docs/PROVISIONING.md](docs/PROVISIONING.md) — prerequisites, the broker credential, GCP, `/etc/processor/` and `processor_cli`, containment, install
 - [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) — CI pins and Dependabot, shell lint, the lock audit, co-core bumps, extraction dependencies, TLS trust
 - [docs/MONITORING.md](docs/MONITORING.md) — the drift check, liveness, the disk GC, memory (no earlyoom)
-- [docs/NETWORK.md](docs/NETWORK.md) — Tailscale DNS, tailscaled at boot, tailnet flaps (signature, rule)
+- [docs/NETWORK.md](docs/NETWORK.md) — Tailscale DNS, tailscaled at boot, the relayed broker path, tailnet flaps
 - [docs/plans/](docs/plans/) — implementation plans
 - [docs/SKILLS.md](docs/SKILLS.md) — vendored agent skills: inventory, overrides (none), the refresh hook, worktrees
 - [docs/SOCRATICODE.md](docs/SOCRATICODE.md) — semantic search: tools, the shared store, link stubs, the pin, the memory decision
