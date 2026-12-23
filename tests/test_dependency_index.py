@@ -178,6 +178,19 @@ class TestTheSharedWrapperHere:
         assert minter.key_path({}) == KEY
         assert minter.key_path({"GOOGLE_APPLICATION_CREDENTIALS": "/other.json"}) == KEY
 
+    def test_an_inherited_pair_is_replaced(self, minter):
+        """Both allowlists pass ``UV_*``, so a pair left in the shell reaches the
+        minter: the fresh token must win over it."""
+        calls = []
+        stale = {minter.USERNAME_VAR: "someone", minter.PASSWORD_VAR: "stale"}
+        minter.main(
+            ["uv", "lock"],
+            stale,
+            mint=lambda path: "fresh",
+            execvpe=lambda file, args, env: calls.append(env),
+        )
+        assert calls == [{minter.USERNAME_VAR: "oauth2accesstoken", minter.PASSWORD_VAR: "fresh"}]
+
     def test_a_deploys_uv_settings_pass_both_allowlists(self, minter, tmp_path):
         """``scripts/deploy.sh`` runs the wrapper in a release with these two set.
         Dropped, UV_LINK_MODE's default hardlinks the release to uv's cache, and
