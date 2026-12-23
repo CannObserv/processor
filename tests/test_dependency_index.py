@@ -21,9 +21,15 @@ one breaks quietly:
 The wrapper's own dependency, the ``co-pypi`` group, needs no co-pypi file: it
 runs before anything from the index is installed.
 
-Pure file reads: no network.
+The wrapper and its minter are the cohort's shared set (#202), held to their
+markers by ``tests/test_co_pypi.py`` and tested upstream. Here is only what this
+repo adds: where its key is, and what ``scripts/deploy.sh`` needs let through.
+
+No network and no real key: file reads, and the wrapper run on a stub ``uv``.
 """
 
+import importlib.util
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -39,6 +45,7 @@ INDEX = "co-pypi"
 URL = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/"
 HOST = "us-west1-python.pkg.dev"
 CO_CORE = {"co-core", "co-core-aio", "co-core-sync"}
+KEY = "/etc/processor-deploy/co-pypi-reader.json"
 
 
 def _is_co_core(name: str) -> bool:
@@ -150,3 +157,72 @@ def test_the_wrappers_group_is_locked_and_needs_nothing_from_the_index():
     assert "requests" in closure, "the extra the mint's transport needs"
     assert not closure & CO_CORE
     assert all(p["source"].get("registry") != URL for n in closure for p in by_name[n])
+
+
+@pytest.fixture
+def minter():
+    """The installed ``scripts/co_pypi_token.py``, loaded from its path."""
+    spec = importlib.util.spec_from_file_location(
+        "co_pypi_token_here", REPO / "scripts" / "co_pypi_token.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestTheSharedWrapperHere:
+    def test_the_minter_reads_the_deploy_hosts_key(self, minter):
+        """root:exedev 640 in a root:exedev 750 directory (operator, 2026-11-06).
+        The set's default would be /etc/processor/, which is root 700, the
+        service's: exedev, who deploys, can't read there."""
+        assert minter.key_path({}) == KEY
+        assert minter.key_path({"GOOGLE_APPLICATION_CREDENTIALS": "/other.json"}) == KEY
+
+    def test_an_inherited_pair_is_replaced(self, minter):
+        """Both allowlists pass ``UV_*``, so a pair left in the shell reaches the
+        minter: the fresh token must win over it."""
+        calls = []
+        stale = {minter.USERNAME_VAR: "someone", minter.PASSWORD_VAR: "stale"}
+        minter.main(
+            ["uv", "lock"],
+            stale,
+            mint=lambda path: "fresh",
+            execvpe=lambda file, args, env: calls.append(env),
+        )
+        assert calls == [{minter.USERNAME_VAR: "oauth2accesstoken", minter.PASSWORD_VAR: "fresh"}]
+
+    def test_a_deploys_uv_settings_pass_both_allowlists(self, minter, tmp_path):
+        """``scripts/deploy.sh`` runs the wrapper in a release with these two set.
+        Dropped, UV_LINK_MODE's default hardlinks the release to uv's cache, and
+        its chmod reaches every dev venv (CR 11). A secret beside them is dropped.
+        Two filters: the shell's, then the minter's for the uv it execs."""
+        deploy = (REPO / "scripts" / "deploy.sh").read_text()
+        assert "UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never bash" in deploy
+        stubs, release = tmp_path / "bin", tmp_path / "release"
+        stubs.mkdir()
+        release.mkdir()
+        log = tmp_path / "uv.log"
+        (stubs / "uv").write_text(f'#!/bin/bash\n{{ pwd; echo "$@"; env; }} >{log}\n')
+        (stubs / "uv").chmod(0o755)
+        given = {
+            "PATH": f"{stubs}:/usr/bin:/bin",
+            "UV_LINK_MODE": "copy",
+            "UV_PYTHON_DOWNLOADS": "never",
+            "GH_TOKEN": "not-for-uv",
+        }
+        result = subprocess.run(
+            ["bash", str(REPO / "scripts" / "co-pypi.sh"), "uv", "sync", "--locked"],
+            env=given,
+            capture_output=True,
+            text=True,
+            cwd=release,
+        )
+        assert result.returncode == 0, result.stderr
+        cwd, argv, *environ = log.read_text().splitlines()
+        assert cwd == str(release)
+        assert argv.startswith(f"run --project {REPO} --frozen --only-group co-pypi python ")
+        assert argv.endswith(" uv sync --locked")
+        assert {"UV_LINK_MODE=copy", "UV_PYTHON_DOWNLOADS=never"} <= set(environ)
+        assert not [line for line in environ if line.startswith("GH_TOKEN=")]
+        kept = {k: v for k, v in given.items() if k != "GH_TOKEN"}
+        assert minter.child_environment(given) == kept

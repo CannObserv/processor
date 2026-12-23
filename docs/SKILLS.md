@@ -36,9 +36,11 @@ Two artifacts, and only the second makes it run: the `.claude/hooks/skills-submo
 | Remove both | `bash skills/managing-skills/scripts/install-refresh.sh --uninstall` |
 | Refresh by hand | on a branch in a worktree, landed as a PR (`merge_mode pr`): `git submodule update --init --remote --merge -- skills-vendor/` (`--init` is load-bearing: without it an unregistered submodule is skipped with exit 0) |
 | Hold one submodule | a `<submodule-path> <commit-ish>` line in `.skills/skills-pin`; never suspend the hook |
-| After a bump merges | in this checkout, `git submodule update -- skills-vendor/gregoryfoster-skills`: the pull leaves it behind, and root's daily report and hourly patch-due check and `gh-env.sh`'s per-call reader run this copy (a link the bump adds dangles until then: no `GH_TOKEN`). Then each install's `--check` ([PATCHING.md § The daily report](PATCHING.md#the-daily-report), [§ The patch-due check](PATCHING.md#the-patch-due-check)) |
+| After a bump merges | in this checkout, `git submodule update -- skills-vendor/gregoryfoster-skills`: the pull leaves it behind, and root's daily report and hourly patch-due check and `gh-env.sh`'s per-call reader run this copy (a link the bump adds dangles until then: no `GH_TOKEN`). Then each install's `--check` ([PATCHING.md § The daily report](PATCHING.md#the-daily-report), [§ The patch-due check](PATCHING.md#the-patch-due-check)), and the co-pypi set's, below |
 
 The first session in a fresh clone or worktree fails each vendored hook with exit 127 (hooks run in parallel; nothing inits the submodule first). `bash .skills/doctor.sh` once fixes it.
+
+**The co-pypi set** (#202). `scripts/co-pypi.sh`, `co_pypi_token.py`, `co_pypi_wheels.py` and `co_pypi_closure_diff.py` are `deploying-releases`' copies, under a version and sha256 marker. Never edit one: raise it on gregoryfoster/skills. `S=skills-vendor/gregoryfoster-skills/skills/deploying-releases/scripts/install.sh`; `bash $S --co-pypi --check` reads `current`, or `drift` after a bump that moves the set. Then `bash $S --co-pypi` on a branch, as its own PR. It never overwrites the set's three tests (`tests/test_co_pypi*.py`): `--check` names one that lags.
 
 ## Selection
 
@@ -51,7 +53,7 @@ The first session in a fresh clone or worktree fails each vendored hook with exi
 - **`using-mayfly-chat` needs Node ≥ 18**; its wrapper exits 4 without it. co-processor has Node 24 LTS from NodeSource apt, installed 2026-09-30 (#6). Linked because the cohort adopts it together (gregoryfoster/skills#302). A channel URL is read/write/delete access: never commit one.
 - **Superpowers' `using-git-worktrees` and `writing-plans` are not linked**: gregoryfoster's own, same-named, win. So brainstorming's hand-off to `superpowers:writing-plans` lands plans in `docs/plans/` (AGENTS.md → *Brainstorming* maps the name; a test holds every `superpowers:<name>` to a link or a mapping). Its filename is `YYYY-MM-DD-<topic-slug>.md`: start the topic with the issue number, so the slug is AGENTS.md's `<issue>-<slug>` (e.g. `2026-09-29-1-processor-v1.md`).
 
-Not linked: `init-project-fastapi` (scaffolder), `vendoring-openapi-client` (no sibling HTTP API called), the deprecated `reviewing-code-*` and `shipping-work-*` variants, `diagnosing-superpowers` (no sibling links it). The daily refresh never adds symlinks, so a newly published skill is a manual link: diff `ls skills-vendor/*/skills/` against this list.
+Not linked: `init-project-fastapi` (scaffolder), `vendoring-openapi-client` (no sibling HTTP API called), `deploying-releases` (its deploy core isn't adopted; the co-pypi set runs from `scripts/`: [§ Refresh](#refresh)), the deprecated `reviewing-code-*` and `shipping-work-*` variants, `diagnosing-superpowers` (no sibling links it). The daily refresh never adds symlinks, so a newly published skill is a manual link: diff `ls skills-vendor/*/skills/` against this list.
 
 ## Overrides
 

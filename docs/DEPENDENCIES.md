@@ -32,7 +32,7 @@ gh api repos/<owner>/<action>/git/ref/tags/<tag> --jq '.object.type + " " + .obj
 ```
 
 - `commit`: that SHA is the pin.
-- `tag`: an annotated tag, whose SHA names the tag object rather than a commit. The pin is the commit it points at: `gh api repos/<owner>/<action>/git/tags/<sha> --jq .object.sha`. setup-uv's old `v7` was one.
+- `tag`: an annotated tag, whose SHA names the tag object rather than a commit. The pin is the commit it points at: `gh api repos/<owner>/<action>/git/tags/<sha> --jq .object.sha`.
 
 **The cache.** `ci.yml` sets `prune-cache: true` on both setup-uv steps, because setup-uv v9 flipped the default to false. The repo is public, and a fork's PR can restore a cache saved on `main`. Unpruned, that cache holds co-core from the private co-pypi index. The prune drops downloaded wheels and keeps wheels built from source, so it covers co-core only while `uv.lock` locks each co-core to a wheel. `tests/test_ci.py` checks the prune, `tests/test_dependency_index.py` the wheels.
 
@@ -44,7 +44,7 @@ gh api repos/<owner>/<action>/git/ref/tags/<tag> --jq '.object.type + " " + .obj
 - **Settings → Code security** (operator reading, 2026-10-29, #80; security updates re-read 2026-11-03, #112):
   - Dependency graph: **on**. It is the `Graph Update: uv in /.` run on each push, and opens nothing.
   - Dependabot alerts: **on**. These are the operator's.
-  - Dependabot security updates: **on**, and left on (operator, 2026-11-03, #112). The 2026-10-29 reading said off. A security update ignores `dependabot.yml`: it is a `uv` job (`"command":"security"`) per advisory. Until #121 every one failed before it opened anything (`PathDependenciesNotReachable: --find-links`; the first two on the push of `312552a`, 2026-11-03T01:27Z). Since #121, co-core resolves from the co-pypi index, which the updater should read over OIDC through the org registry `PYTHON_INDEX_OIDC_GCP` once this repository (ID `1396635239`) is admitted (cannobserv `docs/DEPENDABOT.md`, step 3). Proven 2026-11-07, after admission: a temporary `uv` version entry allowing co-core alone, run [42338249411](https://github.com/CannObserv/processor/actions/runs/42338249411), logged `registered gcp OIDC credentials for python index`, PyPI's 404, `authenticating request with OIDC token (host: us-west1-python.pkg.dev)`, `200` and `Latest version is 0.41.0`; its `uv lock` fetched all three co-core wheels the same way. It opened nothing: `co-core-aio==0.38.0 depends on co-core>=0.38,<0.39`, so a proposal must move the three names together (#121). The entry was then removed.
+  - Dependabot security updates: **on**, and left on (operator, 2026-11-03, #112). A security update ignores `dependabot.yml`: it is a `uv` job (`"command":"security"`) per advisory. Since #121, co-core resolves from the co-pypi index, which the updater reads over OIDC through the org registry `PYTHON_INDEX_OIDC_GCP`; this repository (ID `1396635239`) is admitted (cannobserv `docs/DEPENDABOT.md`, step 3). Proven 2026-11-07: a temporary `uv` version entry allowing co-core alone, run [42338249411](https://github.com/CannObserv/processor/actions/runs/42338249411), logged `registered gcp OIDC credentials for python index`, PyPI's 404, `authenticating request with OIDC token (host: us-west1-python.pkg.dev)`, `200` and `Latest version is 0.41.0`; its `uv lock` fetched all three co-core wheels the same way. It opened nothing: `co-core-aio==0.38.0 depends on co-core>=0.38,<0.39`, so a proposal must move the three names together (#121).
   - **A security PR lands by hand,** never as proposed. Add the `[tool.uv] constraint-dependencies` floor and its `tests/test_lock_floors.py` row in the same merge (an `override-dependencies` entry where co-core caps the fix: § Extraction dependencies); in the extraction stack, bump `LOCAL_GENERATION` too ([§ The lock audit](#the-lock-audit)'s "Where a finding goes"). Then check the proposed `uv.lock`: every co-core `source` is still the index URL. Dependabot's lookup asks PyPI first, and the co-core names are unclaimed there (DEPENDABOT.md's accepted limit; CannObserv/replicator#169).
 
   No test can see these settings, and our token gets 403 on both APIs. Re-read them in the UI whenever the repo's security settings change.
@@ -52,7 +52,7 @@ gh api repos/<owner>/<action>/git/ref/tags/<tag> --jq '.object.type + " " + .obj
 **A Dependabot run reads its own credential context.** GitHub runs it as if from a fork: a read-only `GITHUB_TOKEN`, and Dependabot secrets only.
 - `ci.yml` needs no secret. It needs `vars.GCP_WIF_PROVIDER` to resolve, plus the OIDC token that `id-token: write` asks for.
 - Both held on CannObserv/watcher's Dependabot PRs (same provider, same SA; watcher#356, watcher#364, per broker's `docs/CI.md`).
-- Confirmed here on the first Dependabot PR, #110 (setup-uv 10.3.2 → 10.3.3): run 41426874011, 2026-11-02, a `pull_request` run triggered by `dependabot[bot]`. **Authenticate to Google Cloud (WIF, read-only)** and **Sync cannobserv wheelhouse** (retired by #121) passed in both `lint` and `test`.
+- Confirmed here on the first Dependabot PR, #110: run 41426874011, 2026-11-02, where the WIF step passed in both `lint` and `test`.
 - On a red one, read **Authenticate to Google Cloud** first:
   - *"must specify exactly one of workload_identity_provider or credentials_json"*: the variable didn't reach the run.
   - *"did not inject $ACTIONS_ID_TOKEN_REQUEST_TOKEN"*: no OIDC token.
@@ -110,7 +110,7 @@ The hook is per clone, and `--no-verify` skips it, so CI is the enforcement.
 - `audit_lock.sh` reads it;
 - the release's `uv sync --no-dev` installs neither tool.
 
-They call `uv run --frozen --only-group lint`, without the project, so a clone needs no co-pypi token to commit. `--no-config` stood in for `find-links` until #121, which measured the group from an empty cache with no token.
+They call `uv run --frozen --only-group lint`, without the project, so a clone needs no co-pypi token to commit (#121).
 
 **A bump** changes what the gate finds, so it lands with its fixes: `uv lock --upgrade-package shellcheck-py`, then `bash scripts/shellcheck.sh`, then this paragraph's version. Never `uv lock --upgrade` (the co-core rule). It moves `pyproject.toml` or `uv.lock`, so it is a deploy.
 
@@ -143,13 +143,22 @@ What the window doesn't cover:
 
 ## Bumping co-core
 
-co-core is pinned `==`, and Processor owns the pin (spec D5, §5; amended 2026-10-10, #47). Until watcher#350 it was in lockstep with Watcher. A bump changes `processor_version` on every fact, and each issuer acts on it (#227):
+co-core is pinned `==`, and Processor owns the pin (spec D5, §5; amended 2026-10-10, #47). A bump changes `processor_version` on every fact, and each issuer acts on it (#227):
 
-1. Update the pin in `pyproject.toml` (all three names) and `EXPECTED` in `tests/test_pin.py`, then `bash scripts/co-pypi.sh uv lock --upgrade-package co-core --upgrade-package co-core-aio --upgrade-package co-core-sync`, never `--upgrade`. Nothing else moves: no wheelhouse, no digest table (#121).
+1. Diff the import closure (#202): what Processor loads, at both versions. The report goes in the PR. **Never post `--diff`'s output:** it prints co-core's private source, and this repo is public. Use it locally, to read each `changed` file ([pin-moves.md](../skills-vendor/gregoryfoster-skills/skills/deploying-releases/references/pin-moves.md)):
+
+   ```bash
+   T="$(mktemp -d)"
+   bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py \
+     --dest "$T" --version <old> --version <new> co-core co-core-aio co-core-sync
+   uv run --no-project python scripts/co_pypi_closure_diff.py <old> <new> --wheels "$T"
+   ```
+
+   Then update the pin in `pyproject.toml` (all three names) and `EXPECTED` in `tests/test_pin.py`, then run `bash scripts/co-pypi.sh uv lock --upgrade-package co-core --upgrade-package co-core-aio --upgrade-package co-core-sync`, never `--upgrade`.
    - **The lock carries the digests.** Each co-core file gets its sha256 from the index, and `uv sync --locked` refuses a miss. cannobserv's publish run fails unless the index lists every file under its local sha256 (from v0.41.0, CannObserv/cannobserv#554).
    - **Check the diff:** each co-core `source` is the index URL, and nothing outside the bump moved. A moved extraction-stack package belongs to the bump (§ Extraction dependencies).
    - **Drop an override the new co-core makes redundant.** `tests/test_lock_floors.py` fails when co-core's own requirement admits an `override-dependencies` floor: remove the entry and its `OVERRIDDEN` row. Keep the floor as a constraint if co-core's own is lower, or as a `CO_CORE_FLOORED` row if co-core's own holds it (a test checks that it still does). #140 did this for soupsieve: co-core 0.51.1 declares `>=4.1,<5` itself (#138's override).
-2. A release that adds an essence or an extraction rule gets its cases in `tests/fixtures/parity/cases.json` first, so their goldens come from co-core. Then regenerate the goldens from co-core directly: `uv run python scripts/gen_parity_goldens.py tests/fixtures/parity`. It prints every digest that moved, and every case that started or stopped being refused. Paste that list into the bump note: each line is a deliberate re-baseline. Never regenerate to make a parity test pass outside a bump. A catch-up across releases reads each CHANGELOG's Downstream lines for the extract, bus and blob-store surfaces, and diffs those packages' code between the tags (#29 did 0.19.7 → 0.32.0).
+2. A release that adds an essence or an extraction rule gets its cases in `tests/fixtures/parity/cases.json` first, so their goldens come from co-core. Then regenerate the goldens from co-core directly: `uv run python scripts/gen_parity_goldens.py tests/fixtures/parity`. It prints every digest that moved, and every case that started or stopped being refused. Paste that list into the bump note: each line is a deliberate re-baseline. Never regenerate to make a parity test pass outside a bump. A catch-up across releases also reads each CHANGELOG's Downstream lines for the extract, bus and blob-store surfaces (#29).
 3. The real corpus (`tests/fixtures/parity/real/`) is never regenerated. It passes unchanged, or the bump note says which recorded fingerprints moved.
 4. **Notice to each issuer** before deploy (#227): the new `processor_version`; to Watcher, the moved digests; to Archiver, each moved media golden by name, or that none moved. A change to the contract needs coordination with Watcher first, not just notice. The contract is the `content.process` / `content.derived` models and `canonical_text` semantics. A change to essence resolution is notice, not coordination (spec §5, #57).
 5. Merge, then `scripts/deploy.sh`.

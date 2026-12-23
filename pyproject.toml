@@ -71,7 +71,14 @@ markers = [
 line-length = 100
 target-version = "py312"
 # skills-vendor/: upstream's code, bumped unreviewed by the refresh hook (docs/SKILLS.md).
-extend-exclude = ["docs/plans/", "skills-vendor/"]
+# The three scripts: the shared co-pypi set (#202), where a --fix would break the marker.
+extend-exclude = [
+    "docs/plans/",
+    "skills-vendor/",
+    "scripts/co_pypi_token.py",
+    "scripts/co_pypi_wheels.py",
+    "scripts/co_pypi_closure_diff.py",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "UP"]
@@ -104,6 +111,12 @@ packages = ["src/processor"]
 name = "co-pypi"
 url = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/"
 explicit = true
+
+# The reader's key on the deploy host, which scripts/co_pypi_token.py mints from
+# (#202). The set's default, /etc/processor/, is the service's: root 700. CO_PYPI_KEY
+# outranks this for one run. Placing it: docs/PROVISIONING.md § GCP provisioning.
+[tool.co-pypi]
+key = "/etc/processor-deploy/co-pypi-reader.json"
 
 [tool.uv.sources]
 co-core = { index = "co-pypi" }

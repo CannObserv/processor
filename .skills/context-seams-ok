@@ -59,8 +59,6 @@ docs/DEPLOYMENT.md :: Run as `exedev`, from `~/processor`, after the PR merges. 
 docs/MONITORING.md :: - `processor` (adj -500) at 342, tailscaled at -950 ([NETWORK.md § tailscaled's OOM rank](NETWORK.md
 docs/PROVISIONING.md :: | Bucket `gs://co-gcs-processor`, UBLA, public access prevention, no lifecycle | GCP | done 2026-10-
 docs/PROVISIONING.md :: | SA `co-gcs-processor-writer`: `objectCreator` + `objectViewer` on `co-gcs-processor` (**no delete*
-scripts/co_pypi_token.py :: f" {type(exc).__name__}: {exc}. The key: docs/PROVISIONING.md § GCP provisioning.",
-scripts/co_pypi_token.py :: gets there: docs/PROVISIONING.md § GCP provisioning.
 tests/test_main.py :: # NETWORK.md "At boot" (#8, #15): a start whose preflight still fails after the
 
 # Runtime paths (processor.drift.RUNTIME_*) that name docs/DEPLOYMENT.md: each
