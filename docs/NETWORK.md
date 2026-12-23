@@ -1,6 +1,6 @@
 # Network
 
-The tailnet path to the broker: Tailscale's DNS, tailscaled's boot and OOM rank, and what a tailnet flap looks like.
+The tailnet path to the broker: Tailscale's DNS, tailscaled's boot and OOM rank, the relayed path that is normal, and what a tailnet flap looks like.
 
 ## At a glance
 
