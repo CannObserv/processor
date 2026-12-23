@@ -178,6 +178,7 @@ journalctl -u tailscaled -o short-iso --since <start> | grep -E 'LinkChange|endp
 journalctl -k -o short-iso --since <start> | grep -E 'Out of puff|balloon'
 systemctl show processor -p NRestarts
 tailscale status
+tailscale ping -c 3 broker   # pongs: the path works. Relayed, it exits 1 even so
 ```
 
 `-p warning` does the level filter (#76) and `fromjson?` drops systemd's own warning lines. The recovery record is INFO, below `-p warning`: the second query reads it. For a window before #76's deploy, every record is `PRIORITY=6`, so drop `-p warning` and filter with `select(.level != "INFO")` instead (DEPLOYMENT.md § Operate → Logs).
