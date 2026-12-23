@@ -45,14 +45,13 @@ class ExtractOutcome:
 
 
 def extract(raw: bytes, media_type: str | None, source_spec: dict) -> ExtractOutcome:
-    """Extract canonical text from ``raw`` under one spec, dispatched on the spec's
-    config, then ``media_type``.
+    """Extract canonical text from ``raw`` under one spec.
 
-    ``raw_bytes`` is the spec's choice, whatever the type: the text is the input's own
-    ``sha256:<hex>`` (#245). ``media_type`` is the essence the issuer already resolved
-    (cannobserv#486 D1): never re-resolved or sniffed here. Unknown or ``None``
-    dispatches to HTML; a type co-core knows holds no text, such as a Word file, is
-    empty.
+    The spec's config picks the extractor before ``media_type`` does: ``raw_bytes`` gives
+    the input's own ``sha256:<hex>``, whatever the type (#245). ``media_type`` is the
+    essence the issuer already resolved (cannobserv#486 D1): never re-resolved or sniffed
+    here. Unknown or ``None`` dispatches to HTML; a type co-core knows holds no text, such
+    as a Word file, is empty.
     """
     config = {
         **extraction_config_from_spec(source_spec),
