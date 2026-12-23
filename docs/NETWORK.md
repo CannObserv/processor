@@ -7,6 +7,7 @@ The tailnet path to the broker: Tailscale's DNS, tailscaled's boot and OOM rank,
 | Thing | Value |
 |---|---|
 | Broker | `broker:6379`, by MagicDNS name, never by address. Tailscale runs `--accept-dns=true`, with an OOM drop-in for tailscaled: [§ below](#tailscale-dns) |
+| Path to the broker | Relayed through DERP `sfo`, its normal state since 2026-12-18: [§ below](#the-path-to-the-broker) |
 | Tailscale SSH | On since #168 (2026-12-03), for the cohort operator's runs, as `exedev`. sshd is masked: [§ below](#tailscale-ssh) |
 
 ## Tailscale DNS
@@ -66,7 +67,7 @@ The second unit polled every 0.25 s, starting 0.32 s (reboot) and 0.44 s (reset)
 - The stop hook restored exe.dev's resolver at 16:53:14Z. tailscaled and `processor` started together at 16:53:19.4–19.7Z, and tailscaled took the file over at 19.4 + 1.35 s.
 - So the GCS preflight resolved through exe.dev's resolver. `starting` came at 21.74 and `consuming` at 21.76, about 1 s after `broker` became resolvable.
 - `NRestarts=0`. No backoff warning, no preflight failure, and no name-resolution error in the boot's journal.
-- The broker path was direct on the first ping and still direct after 5 idle minutes.
+- The broker path is relayed now ([§ The path to the broker](#the-path-to-the-broker), 2026-12-23). At this boot it was direct on the first ping and still direct after 5 idle minutes.
 - `tests/test_main.py` pins the restart path: preflight failure exits 1, `Restart=on-failure`, inside the default start limit.
 
 **With the unit installed, a hard reset on 2026-10-30 (#83)** (`ssh exe.dev restart co-processor`, the operator's, at about 17:54:12Z; the record is on #83):
@@ -114,6 +115,18 @@ Since #168 (`sudo tailscale set --ssh`, 2026-12-03T23:59Z), the cohort operator'
 - **Between runs, `SSHPolicy` reads `rules: []`,** and tailscaled's health says no one is allowed in. The operator's VM exists only during a run, and the control plane drops a rule whose source matches no node (measured by Provisioner on a throwaway, 2026-12-04). A read between runs proves nothing; the run's connect does.
 - **A step survives tailscaled's restart.** A non-tty Tailscale SSH command runs through `su -l`, so `pam_systemd` puts it in its own `session-N.scope`, outside tailscaled's cgroup. The session inherits tailscaled's `-950` OOM rank; `apply.sh` runs apt under `choom -n 0`, so only the probe and the health polls keep it.
 
+## The path to the broker
+
+**Relayed through Tailscale's DERP `sfo`, and that's normal** (#240). It has been since the 2026-12-18 restart, and no setting on this VM restores a direct path. The broker accepted it as the steady state on 2026-12-23: the cause and the decision are on CannObserv/broker#219.
+
+Measured here, 2026-12-23 18:57Z, 20 min after a broker reboot:
+
+- `tailscale status`: `active; relay "sfo"` on `broker`.
+- `tailscale ping -c 3 broker`: three pongs `via DERP(sfo)` in 1–2 ms, then `direct connection not established` and exit 1. The pongs are the health check; the last line and the exit code are not a fault.
+- tailscaled's journal: the last direct path to `broker` was logged at 2026-12-18 20:00:08Z, 8 s before this boot, and none since. `status` and `index` have gone direct on the same boot, so UDP works.
+
+A direct broker path in an older entry on this page is history.
+
 ## Tailnet flaps
 
 **The rule** (operator, 2026-10-23, #67): "A tailnet flap gets an issue only if it delays a command, pages, or outlasts liveness's 900 s grace. Any other flap is logged on the epic with its window and signature."
@@ -154,7 +167,9 @@ exe.dev's docs don't describe maintenance, host migration, ballooning or pauses.
 
 - **A broker-side problem** (a Redis restart, the broker's patch window, broker#91, or a host pause of the broker alone, which is how archiver, provisioner and watcher saw 2026-10-22): this VM's tailscaled logs no `LinkChange` or `time-jumped`. The broker's patch run (2026-10-13 04:17–04:22Z) left backoff WARNINGs at its Redis restart and at its reboot, and `open-conn-track` timeouts during the reboot.
 - **A tailscaled restart here** (#65, 2026-10-22 23:40:29Z): tailscaled gets a new `MainPID` and logs `linkChange: in state NoState`. The tailnet is down for 2.3 s, and the broker socket survives with no WARNING.
-- **A flap:** this VM's tailscaled logs `endpoints changed` and `LinkChange` (and, on 2026-10-22, `time-jumped`), or peers go stale or relayed in `tailscale status`.
+- **A stall on the relay:** `open-conn-track` timeouts to the broker and no `LinkChange`, so from here it looks like a broker-side problem. The broker's record decides: its Valkey and its VM kept running. co-replicator had one of about 36 s on 2026-12-22 (CannObserv/broker#219); none is known here.
+- **A flap:** this VM's tailscaled logs `endpoints changed` and `LinkChange` (and, on 2026-10-22, `time-jumped`), or peers go stale in `tailscale status`.
+- **Not a sign of anything:** `relay "sfo"` on `broker` ([§ The path to the broker](#the-path-to-the-broker)), or, on its own, `endpoints changed` or `closing connection to derp-N (idle)`. The 2026-12-18 boot logged both in its first 12 min with the bus up.
 
 ```bash
 journalctl -u processor -p warning -o cat --since <start> | jq -cR 'fromjson? | {timestamp, level, logger, message, error}'
