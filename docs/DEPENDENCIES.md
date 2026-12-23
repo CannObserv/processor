@@ -32,7 +32,7 @@ gh api repos/<owner>/<action>/git/ref/tags/<tag> --jq '.object.type + " " + .obj
 ```
 
 - `commit`: that SHA is the pin.
-- `tag`: an annotated tag, whose SHA names the tag object rather than a commit. The pin is the commit it points at: `gh api repos/<owner>/<action>/git/tags/<sha> --jq .object.sha`. setup-uv's old `v7` was one.
+- `tag`: an annotated tag, whose SHA names the tag object rather than a commit. The pin is the commit it points at: `gh api repos/<owner>/<action>/git/tags/<sha> --jq .object.sha`.
 
 **The cache.** `ci.yml` sets `prune-cache: true` on both setup-uv steps, because setup-uv v9 flipped the default to false. The repo is public, and a fork's PR can restore a cache saved on `main`. Unpruned, that cache holds co-core from the private co-pypi index. The prune drops downloaded wheels and keeps wheels built from source, so it covers co-core only while `uv.lock` locks each co-core to a wheel. `tests/test_ci.py` checks the prune, `tests/test_dependency_index.py` the wheels.
 
@@ -143,7 +143,7 @@ What the window doesn't cover:
 
 ## Bumping co-core
 
-co-core is pinned `==`, and Processor owns the pin (spec D5, §5; amended 2026-10-10, #47). Until watcher#350 it was in lockstep with Watcher. A bump changes `processor_version` on every fact, and each issuer acts on it (#227):
+co-core is pinned `==`, and Processor owns the pin (spec D5, §5; amended 2026-10-10, #47). A bump changes `processor_version` on every fact, and each issuer acts on it (#227):
 
 1. Diff the import closure (#202): what Processor loads, at both versions. The report goes in the PR. **Never post `--diff`'s output:** it prints co-core's private source, and this repo is public. Use it locally, to read each `changed` file ([pin-moves.md](../skills-vendor/gregoryfoster-skills/skills/deploying-releases/references/pin-moves.md)):
 
