@@ -875,6 +875,9 @@ reclaim re-running (not re-publishing) the extraction.
     - **An unreadable page** raises `ValueError` (`Failed to extract PDF text: …`)
       where pypdf's own error came through. The child already caught both, so
       the fact stays `extraction_error`.
+    - **AES-encrypted PDFs need `cryptography`,** which only `google-auth` brings
+      in: 7 of the 22 encrypted samples fail without it. That predates this bump.
+      co-core's extra declares it from the release after 0.58.0 (cannobserv#918).
     - Notice, not coordination: no model or `canonical_text` moved. The lock
       moves the three co-core packages and pypdf only.
   - **Across 0.54.13 → 0.55.0,** co-core's code moves in `pure/align` only:
