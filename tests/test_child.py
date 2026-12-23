@@ -288,14 +288,18 @@ async def test_an_aes_encrypted_pdf_extracts_in_the_child() -> None:
 
 
 async def test_a_pdf_that_needs_a_password_comes_back_raised() -> None:
-    writer = PdfWriter()
-    writer.add_blank_page(width=612, height=792)
-    writer.encrypt(user_password="secret", algorithm="AES-256")
-    body = io.BytesIO()
-    writer.write(body)
-    result = await _extract_pdf(body.getvalue())
-    assert result.kind == "raised", result.detail
-    assert result.detail.startswith("ValueError: "), result.detail
+    # The control: the same PDF, the same cipher, but no password needed to open it.
+    results = {}
+    for password in ("secret", ""):
+        writer = PdfWriter()
+        writer.add_blank_page(width=612, height=792)
+        writer.encrypt(user_password=password, owner_password="owner", algorithm="AES-256")
+        body = io.BytesIO()
+        writer.write(body)
+        results[password] = await _extract_pdf(body.getvalue())
+    assert results["secret"].kind == "raised", results["secret"].detail
+    assert results["secret"].detail.startswith("ValueError: "), results["secret"].detail
+    assert results[""].kind == "ok", results[""].detail
 
 
 async def test_a_compromised_child_cannot_run_code_in_the_parent(tmp_path: Path) -> None:
