@@ -13,7 +13,7 @@ from co_core.pure.extract.canonical import (
     canonical_text_fingerprint,
     processor_version,
 )
-from co_core.pure.extract.dispatch import extractor_for_essence
+from co_core.pure.extract.dispatch import extractor_for_config
 from co_core.pure.extract.extraction_defaults import extraction_config_from_spec
 from co_core.pure.extract.media_type import extraction_overrides_for_essence
 from co_core.pure.extract.spec_fingerprint import spec_fingerprint, spec_schema_version
@@ -33,7 +33,7 @@ class ExtractOutcome:
 
     text: bytes
     output_digest: str | None  # sha256:<hex>; None when empty
-    empty: bool  # canonical_text(chunks) == b"", not "no chunks" (a blank PDF page is one)
+    empty: bool  # canonical_text(chunks) == b"", not "no chunks": a jsonpath can match ""
     spec_fingerprint: str | None  # None when co-core cannot derive one
     spec_schema_version: int
     processor_version: str
@@ -45,16 +45,20 @@ class ExtractOutcome:
 
 
 def extract(raw: bytes, media_type: str | None, source_spec: dict) -> ExtractOutcome:
-    """Extract canonical text from ``raw`` under one spec, dispatched on ``media_type``.
+    """Extract canonical text from ``raw`` under one spec, dispatched on the spec's
+    config, then ``media_type``.
 
-    ``media_type`` is the essence the issuer already resolved (cannobserv#486 D1):
-    never re-resolved or sniffed here. Unknown or ``None`` dispatches to HTML.
+    ``raw_bytes`` is the spec's choice, whatever the type: the text is the input's own
+    ``sha256:<hex>`` (#245). ``media_type`` is the essence the issuer already resolved
+    (cannobserv#486 D1): never re-resolved or sniffed here. Unknown or ``None``
+    dispatches to HTML; a type co-core knows holds no text, such as a Word file, is
+    empty.
     """
     config = {
         **extraction_config_from_spec(source_spec),
         **extraction_overrides_for_essence(media_type),
     }
-    chunks = extractor_for_essence(media_type).extract(raw, config=config).chunks
+    chunks = extractor_for_config(config, media_type).extract(raw, config=config).chunks
     text = canonical_text(chunks)
     empty = text == b""
     return ExtractOutcome(

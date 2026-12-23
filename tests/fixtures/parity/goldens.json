@@ -1,10 +1,22 @@
 {
-  "co_core": "0.58.0",
+  "co_core": "0.59.0",
   "generated_by": "scripts/gen_parity_goldens.py (co-core's pure extract API, direct; #47)",
   "goldens": {
     "csv": {
       "content_fingerprint": "sha256:3aa128d2928d8d694df0f015dcffc146ee14d09e7dc12cc7434148b3af64e5d0",
       "content_size_bytes": 143,
+      "spec_fingerprint": "spec1:sha256:71ec7a46fe3cd2c105ad4029e31f1fdbe3fdffc17ab976167e793143957c9a60",
+      "spec_schema_version": 1
+    },
+    "csv_application_csv": {
+      "content_fingerprint": "sha256:3aa128d2928d8d694df0f015dcffc146ee14d09e7dc12cc7434148b3af64e5d0",
+      "content_size_bytes": 143,
+      "spec_fingerprint": "spec1:sha256:71ec7a46fe3cd2c105ad4029e31f1fdbe3fdffc17ab976167e793143957c9a60",
+      "spec_schema_version": 1
+    },
+    "docx_full_page": {
+      "content_fingerprint": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "content_size_bytes": 0,
       "spec_fingerprint": "spec1:sha256:71ec7a46fe3cd2c105ad4029e31f1fdbe3fdffc17ab976167e793143957c9a60",
       "spec_schema_version": 1
     },
@@ -116,7 +128,19 @@
       "spec_fingerprint": "spec1:sha256:71ec7a46fe3cd2c105ad4029e31f1fdbe3fdffc17ab976167e793143957c9a60",
       "spec_schema_version": 1
     },
+    "pdf_aes256": {
+      "content_fingerprint": "sha256:e15a15411de2c7311bac8e270d57c350782045fdfffb7fc12102e1ee3c744dff",
+      "content_size_bytes": 58,
+      "spec_fingerprint": "spec1:sha256:71ec7a46fe3cd2c105ad4029e31f1fdbe3fdffc17ab976167e793143957c9a60",
+      "spec_schema_version": 1
+    },
     "pdf_scanned_blank": {
+      "content_fingerprint": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "content_size_bytes": 0,
+      "spec_fingerprint": "spec1:sha256:71ec7a46fe3cd2c105ad4029e31f1fdbe3fdffc17ab976167e793143957c9a60",
+      "spec_schema_version": 1
+    },
+    "pdf_scanned_three_pages": {
       "content_fingerprint": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "content_size_bytes": 0,
       "spec_fingerprint": "spec1:sha256:71ec7a46fe3cd2c105ad4029e31f1fdbe3fdffc17ab976167e793143957c9a60",
@@ -128,7 +152,40 @@
       "spec_fingerprint": "spec1:sha256:71ec7a46fe3cd2c105ad4029e31f1fdbe3fdffc17ab976167e793143957c9a60",
       "spec_schema_version": 1
     },
+    "pdf_x_pdf": {
+      "content_fingerprint": "sha256:e15a15411de2c7311bac8e270d57c350782045fdfffb7fc12102e1ee3c744dff",
+      "content_size_bytes": 58,
+      "spec_fingerprint": "spec1:sha256:71ec7a46fe3cd2c105ad4029e31f1fdbe3fdffc17ab976167e793143957c9a60",
+      "spec_schema_version": 1
+    },
+    "raw_bytes_docx": {
+      "content_fingerprint": "sha256:a427b6978c86fc803e7af0d37f38f0dcb9cc776ca58339f40e706e5ab6036e7d",
+      "content_size_bytes": 71,
+      "spec_fingerprint": "spec1:sha256:1b30f9db418ece61a87404973441c58e43aaef4b4567d2883b77ef55fc07bfc8",
+      "spec_schema_version": 1
+    },
+    "raw_bytes_none_essence": {
+      "content_fingerprint": "sha256:f613df97c254b00ff96cc6635979634381bf6931e7e3b01456db68eb747d175d",
+      "content_size_bytes": 71,
+      "spec_fingerprint": "spec1:sha256:1b30f9db418ece61a87404973441c58e43aaef4b4567d2883b77ef55fc07bfc8",
+      "spec_schema_version": 1
+    },
+    "raw_bytes_scanned_pdf": {
+      "content_fingerprint": "sha256:22a31142ad9b72ad49171b1e4759bad4d0880518d92ffef54de16caeda4775b2",
+      "content_size_bytes": 71,
+      "spec_fingerprint": "spec1:sha256:1b30f9db418ece61a87404973441c58e43aaef4b4567d2883b77ef55fc07bfc8",
+      "spec_schema_version": 1
+    },
+    "raw_bytes_xlsx": {
+      "content_fingerprint": "sha256:167e8ac5596b4d9026c2b5be95ba623d1fe3b14509267f8268c14d4f40099e81",
+      "content_size_bytes": 71,
+      "spec_fingerprint": "spec1:sha256:1b30f9db418ece61a87404973441c58e43aaef4b4567d2883b77ef55fc07bfc8",
+      "spec_schema_version": 1
+    },
     "refused_css_on_csv": {
+      "refused": "UnsupportedExtractionError"
+    },
+    "refused_css_on_docx": {
       "refused": "UnsupportedExtractionError"
     },
     "refused_css_on_json": {
@@ -165,6 +222,12 @@
       "refused": "UnsupportedExtractionError"
     },
     "refused_jsonpath_on_unlisted_plus_json": {
+      "refused": "UnsupportedExtractionError"
+    },
+    "refused_raw_bytes_with_ignore_selectors": {
+      "refused": "UnsupportedExtractionError"
+    },
+    "refused_raw_bytes_with_selector": {
       "refused": "UnsupportedExtractionError"
     },
     "refused_regex": {

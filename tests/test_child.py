@@ -10,6 +10,7 @@ succeeds, so a pass is never a missing file or a dead listener.
 import asyncio
 import errno
 import gzip
+import io
 import json
 import os
 import signal
@@ -18,6 +19,7 @@ import time
 from pathlib import Path
 
 import pytest
+from pypdf import PdfWriter
 
 from processor._contain import REQUIRED_ABI, Containment, landlock_abi, strongest_available
 from processor.child import ChildResult, run_in_child, transform_target
@@ -260,6 +262,38 @@ async def test_a_parse_failure_comes_back_raised(essence: str, body: bytes) -> N
         rlimit_as_bytes=3 * GiB,
         containment=CONTAINMENT,
     )
+    assert result.kind == "raised", result.detail
+    assert result.detail.startswith("ValueError: "), result.detail
+
+
+async def _extract_pdf(raw: bytes) -> ChildResult:
+    return await run_in_child(
+        transform_target(extract),
+        (raw, "application/pdf", {"extraction": {"algorithm": "full_page"}}),
+        timeout_s=60,
+        rlimit_as_bytes=3 * GiB,
+        containment=CONTAINMENT,
+    )
+
+
+async def test_an_aes_encrypted_pdf_extracts_in_the_child() -> None:
+    # pypdf decrypts AES through cryptography, a compiled library with its own OpenSSL:
+    # it must load and run inside Landlock, seccomp and RLIMIT_AS (cannobserv#918, #245).
+    inputs = Path(TESTS) / "fixtures" / "parity" / "inputs"
+    raw = (inputs / "minutes_aes256.pdf").read_bytes()
+    assert b"/AESV3" in raw and b"Meeting called" not in raw
+    result = await _extract_pdf(raw)
+    assert result.kind == "ok", result.detail
+    assert result.value.text.startswith(b"Meeting called to order")
+
+
+async def test_a_pdf_that_needs_a_password_comes_back_raised() -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    writer.encrypt(user_password="secret", algorithm="AES-256")
+    body = io.BytesIO()
+    writer.write(body)
+    result = await _extract_pdf(body.getvalue())
     assert result.kind == "raised", result.detail
     assert result.detail.startswith("ValueError: "), result.detail
 
