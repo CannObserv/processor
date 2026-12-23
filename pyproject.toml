@@ -8,9 +8,9 @@ dependencies = [
     # Exact, and Processor owns the pin (spec D5, §5). processor_version is
     # "<co-core version>+<LOCAL_GENERATION>", so a bump moves every fact Watcher
     # compares; tests/test_pin.py makes one a deliberate, test-failing act.
-    "co-core[extract,align]==0.55.0",
-    "co-core-aio[bus]==0.55.0",
-    "co-core-sync[gcs]==0.55.0",
+    "co-core[extract,align]==0.58.0",
+    "co-core-aio[bus]==0.58.0",
+    "co-core-sync[gcs]==0.58.0",
     # All three come from the co-pypi index alone ([tool.uv.sources]), each declared
     # here: uv binds a source to a direct dependency only (#121).
     "pydantic>=2.12,<3",
@@ -36,7 +36,7 @@ processor = "processor.__main__:main"
 [dependency-groups]
 dev = [
     { include-group = "lint" },
-    "pypdf>=5.0,<7",
+    "pypdf>=7.4.2,<8",
     "openpyxl>=3.1.0,<4",
     "pytest>=9.1.1,<10",
     "pytest-asyncio>=1.4.0,<2",
@@ -130,16 +130,18 @@ co-core-sync = { index = "co-pypi" }
 # floor keeps a re-lock from resolving an older one. tests/test_tls_trust.py checks it.
 # pypdf (via co-core[extract]) 6.21.2 fixes 11 advisories on 6.19.0 (loops, runtimes,
 # memory, JPEG) on attacker-reachable PDFs (#71), and 6.21.4 7 more on 6.21.2 (memory and
-# runtime blowups, two infinite loops; #112); opentelemetry-api (via google-api-core)
-# 1.45.1 fixes unbounded tracestate parsing (#71), 1.45.2 quadratic-time traceparent
-# parsing (#138); pyasn1 (via pyasn1-modules, google-auth) 0.6.5 fixes quadratic-time
-# BER/DER decoding (#112). tests/test_lock_floors.py checks them.
-# pypdf is also extraction stack: moving it bumps LOCAL_GENERATION (tests/test_pin.py).
+# runtime blowups, two infinite loops; #112). 7.2.0 fixes GHSA-vxwm-8m4v-3m2w and is
+# co-core 0.58.0's own floor; ours is 7.4.2, since text differs between the two (#246).
+# opentelemetry-api (via google-api-core) 1.45.1 fixes unbounded tracestate parsing
+# (#71), 1.45.2 quadratic-time traceparent parsing (#138); pyasn1 (via pyasn1-modules,
+# google-auth) 0.6.5 fixes quadratic-time BER/DER decoding (#112).
+# tests/test_lock_floors.py checks them. pypdf is also extraction stack: moving it
+# outside a co-core bump bumps LOCAL_GENERATION (tests/test_pin.py).
 # soupsieve's 4.1 floor (#138) needs no entry: co-core 0.51.1's extract extra declares
 # >=4.1,<5 itself, and tests/test_lock_floors.py holds it there (#140).
 constraint-dependencies = [
     "certifi>=2026.10.19",
-    "pypdf>=6.21.4",
+    "pypdf>=7.4.2",
     "opentelemetry-api>=1.45.2",
     "pyasn1>=0.6.5",
 ]

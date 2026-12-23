@@ -28,7 +28,7 @@ import pytest
 
 from processor.processors.extract import LOCAL_GENERATION, PROCESSOR_VERSION
 
-EXPECTED = "0.55.0"
+EXPECTED = "0.58.0"
 ROOT = Path(__file__).resolve().parent.parent
 PINNED = ("co-core", "co-core-aio", "co-core-sync")
 SRC = ROOT / "src" / "processor"
@@ -38,14 +38,15 @@ GENERATION = 4
 # The transitive closure of co-core's ``extract`` extra in uv.lock: what turns bytes
 # into text beside co-core itself. Moved together with GENERATION (#71: pypdf 6.21.2;
 # #112: pypdf 6.21.4; #138: soupsieve 4.1.1, by override past co-core's cap; #140:
-# soupsieve 4.1.3 with co-core 0.51.1, which floors it at 4.1 itself).
+# soupsieve 4.1.3 with co-core 0.51.1, which floors it at 4.1 itself; #246: pypdf 7.4.2
+# with co-core 0.58.0, whose own floor is 7.2.0).
 EXTRACTION_STACK = {
     "beautifulsoup4": "4.15.0",
     "et-xmlfile": "2.0.0",
     "html5lib": "1.1",
     "lxml": "6.1.3",
     "openpyxl": "3.1.5",
-    "pypdf": "6.21.4",
+    "pypdf": "7.4.2",
     "python-jsonpath": "2.2.2",
     "six": "1.17.0",
     "soupsieve": "4.1.3",

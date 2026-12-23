@@ -1,8 +1,11 @@
-"""Security floors on the lock that a re-lock must not undo (#71, #112, #138).
+"""Security floors on the lock that a re-lock must not undo (#71, #112, #138, #246).
 
 pypdf 6.21.2 fixed 11 advisories against 6.19.0 (infinite loops, long runtimes, large
 memory, unvalidated JPEG loading), and 6.21.4 7 more against 6.21.2 (memory and runtime
-blowups, two infinite loops), on attacker-reachable PDFs; opentelemetry-api 1.45.1
+blowups, two infinite loops), on attacker-reachable PDFs. 7.2.0 fixed the next
+(GHSA-vxwm-8m4v-3m2w: memory, through crafted CMap entries; #246), and co-core 0.58.0
+floors it there; ours is 7.4.2, for the later memory limits, and because PDF text differs
+between the two (CannObserv/cannobserv#916). opentelemetry-api 1.45.1
 fixes unbounded tracestate parsing (GHSA-xcq7-p3pf-p88h) and 1.45.2 quadratic-time
 traceparent parsing (GHSA-mf5v-w3w3-f6cg, #138); pyasn1 0.6.5 fixes quadratic-time
 BER/DER decoding (#112). ``[tool.uv] constraint-dependencies`` holds those floors,
@@ -30,7 +33,7 @@ from packaging.version import InvalidVersion, Version
 
 ROOT = Path(__file__).resolve().parent.parent
 FLOORS = {
-    "pypdf": (6, 21, 4),
+    "pypdf": (7, 4, 2),
     "opentelemetry-api": (1, 45, 2),
     "pyasn1": (0, 6, 5),
     "soupsieve": (4, 1),

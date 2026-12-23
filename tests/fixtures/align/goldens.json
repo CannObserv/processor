@@ -1,6 +1,6 @@
 {
   "align_algorithm_version": 2,
-  "co_core": "0.55.0",
+  "co_core": "0.58.0",
   "features_algorithm_version": 1,
   "generated_by": "scripts/gen_align_goldens.py (co-core's align API, direct; #197)",
   "host": "co-processor",

@@ -299,6 +299,17 @@ on `co-processor`.
 - Notice to Watcher (CannObserv/watcher#394) and Archiver
   (CannObserv/archiver#712), not coordination: the contract didn't move.
 
+**Amended 2026-12-23 (co-core 0.58.0, pypdf 7.4.2, processor#246):**
+- The pin moves from 0.55.0 to **0.58.0** (D5, Sections 2, 5 and 7):
+  `processor_version` is `0.58.0+4`. It brings pypdf 7, whose 7.2.0 fixes
+  GHSA-vxwm-8m4v-3m2w (high): a crafted PDF's CMap entries make text
+  extraction use excessive memory.
+- **PDF text can move, in whitespace only** (Section 5). No golden moved, text
+  or media, but the PDF goldens can't show this change.
+- A page pypdf can't read stays an `extraction_error` (Section 4).
+- Notice to Watcher (CannObserv/watcher#394) and Archiver
+  (CannObserv/archiver#723), not coordination: the contract didn't move.
+
 ---
 
 ## Why a new service
@@ -341,7 +352,7 @@ state and UI it should not have).
 | D2 | **Headless and stateless in v1**: no UI, no database. Idempotency is the write-if-absent store; correlation and dedupe are the issuer's (by `command_id`). |
 | D3 | **Own identities**: broker ACL user, GCS service account, bucket, tailnet tag. Observo's broker#62 `observo` user is stripped. |
 | D4 | **Own bucket** `gs://co-gcs-processor`, derived outputs only, so each reader's grant is a plain bucket-level `objectViewer`. *Amended 2026-11-15 (processor#130): was "Watcher's read grant"; Watcher's reader retired on watcher#420.* |
-| D5 | **co-core pinned exactly; Processor owns the pin** (0.55.0 today, processor#233). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
+| D5 | **co-core pinned exactly; Processor owns the pin** (0.58.0 today, processor#246). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
 | D6 | **Extraction runs in a killable child process** with a timeout and an address-space limit, never a thread. |
 | D7 | Broker `NOPERM` and `OOM` are **transient**; a reclaim **re-runs** the extraction (no dedupe key). |
 | D8 | **v1 scope is #629's requirements only.** |
@@ -384,7 +395,7 @@ processor-version pin on the command; no job API — the bus is the interface.
 | Thing | Value |
 |---|---|
 | Repo | `CannObserv/processor` — Python 3.12, uv, hatchling src layout |
-| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.55.0` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
+| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.58.0` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
 | CI | the index's token minted through WIF as `co-pypi-reader` (org var `GCP_WIF_PROVIDER`), as in the other cohort repos (amended 2026-11-06, #121) |
 | VM | exe.dev `co-processor`, 8 GB, default `exeuntu` image, tag `processor` |
 | Service | systemd unit `processor`: `MemoryMax` below VM RAM, `Restart=on-failure`, `OOMPolicy=continue` (Section 4). Runs as its own user `processor` (no sudo, not in `docker`, no home), from a read-only release at `/srv/processor/live` that `scripts/deploy.sh` builds from a commit on `origin/main` (amended 2026-10-06, #2: the cohort's release standard, broker#22 / status#9) |
@@ -797,7 +808,7 @@ reclaim re-running (not re-publishing) the extraction.
   - The extraction stack is the transitive closure of co-core's `extract` extra
     in `uv.lock`: beautifulsoup4, et-xmlfile, html5lib, lxml, openpyxl, pypdf,
     python-jsonpath, six, soupsieve, typing-extensions, webencodings. co-core
-    floors them loosely (`pypdf>=5.0,<7`), so a re-lock can move output under
+    floors them loosely (`pypdf>=7.2.0,<8`), so a re-lock can move output under
     an unchanged `processor_version`, and Watcher's Option A reads a moved
     fingerprint under an unchanged version as a content change, notified.
     `tests/test_pin.py` holds the stack's versions in the lock and the venv.
@@ -835,7 +846,8 @@ reclaim re-running (not re-publishing) the extraction.
     version. `to_spec()` names it, which is why the issuer sends it whole. A
     spec that omits it is accepted, as co-core's model accepts it; refusing it
     would be a contract change, raised on CannObserv/archiver#662.
-- **co-core `==0.55.0`** since processor#233 (2026-12-22). Before it, `==0.54.13`
+- **co-core `==0.58.0`** since processor#246 (2026-12-23). Before it, `==0.55.0`
+  since processor#233 (2026-12-22), `==0.54.13`
   since processor#224 (2026-12-20), `==0.54.10`
   since processor#197 (2026-12-18), `==0.51.1`
   since processor#140 (2026-11-23), `==0.38.0`
@@ -846,6 +858,25 @@ reclaim re-running (not re-publishing) the extraction.
   from the first shadow command. Since D5's 2026-10-10 amendment, Watcher's lock
   no longer constrains this pin. Processor needs `GcsBlobStore` (0.19.3+), the
   `content.process` types (0.19.4) and `store_reporting` (0.41.0).
+  - **Across 0.55.0 → 0.58.0,** `pure/extract/pdf.py` is the only code that moves
+    in what Processor loads (the import-closure diff, processor#202).
+    - **pypdf 6.21.4 → 7.4.2,** for GHSA-vxwm-8m4v-3m2w. co-core's extra now
+      declares `>=7.2.0,<8`. Processor's own constraint is `>=7.4.2`, the version
+      co-core locks, because text also differs between the two
+      (cannobserv#916). It moves with the bump, so the generation stays 4.
+    - **pypdf 7 spaces words differently.** Over pypdf's and py-pdf's sample
+      corpora, 18 of 107 distinct PDFs extracted differently, every one in
+      whitespace only, and none went between text and failure. cannobserv#916
+      found 31 of 119. The same bytes can therefore fingerprint differently
+      under the new version. `input_digest` doesn't move.
+    - **The goldens can't show it.** 0 moved, text or media: each line of
+      `minutes.pdf` is one string, and `scanned.pdf` has no text. The real
+      corpus is all HTML, and held.
+    - **An unreadable page** raises `ValueError` (`Failed to extract PDF text: …`)
+      where pypdf's own error came through. The child already caught both, so
+      the fact stays `extraction_error`.
+    - Notice, not coordination: no model or `canonical_text` moved. The lock
+      moves the three co-core packages and pypdf only.
   - **Across 0.54.13 → 0.55.0,** co-core's code moves in `pure/align` only:
     step 9 (a short Segment's inheritance) checks for a step within a guard
     of the gap between its neighbours, not `boundary_span_ms` beyond them,
@@ -1079,7 +1110,7 @@ TDD, red first.
     compared with `co_core.pure.align` in-process. Its first run, on a real
     pair, is on processor#197.
 - **Pin test.** The lock's co-core equals the expected exact version and
-  `processor_version(LOCAL_GENERATION) == "0.55.0+4"` — a bump is a deliberate,
+  `processor_version(LOCAL_GENERATION) == "0.58.0+4"` — a bump is a deliberate,
   test-failing act. So is moving the extraction stack (Section 5, processor#71,
   processor#112, processor#138, processor#140).
 - **Shells — one test per Section 4 row.** Input/output stores: a local co-core
@@ -1152,7 +1183,7 @@ writing-plans for v1 there. Implementation happens on `co-processor`.
 
 ---
 
-## Contract quick reference (co-core 0.19.4–0.55.0, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, the media transforms' additions, in 0.54.10, and `attempts_exhausted` with the failure fact's `processor_version`, in 0.54.13)
+## Contract quick reference (co-core 0.19.4–0.58.0, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, the media transforms' additions, in 0.54.10, and `attempts_exhausted` with the failure fact's `processor_version`, in 0.54.13)
 
 | Need | Name | Module |
 |---|---|---|
