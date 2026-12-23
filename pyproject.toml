@@ -114,7 +114,7 @@ explicit = true
 
 # The reader's key on the deploy host, which scripts/co_pypi_token.py mints from
 # (#202). The set's default, /etc/processor/, is the service's: root 700. CO_PYPI_KEY
-# outranks this for one run.
+# outranks this for one run. Placing it: docs/PROVISIONING.md § GCP provisioning.
 [tool.co-pypi]
 key = "/etc/processor-deploy/co-pypi-reader.json"
 
