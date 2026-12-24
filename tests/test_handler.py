@@ -43,6 +43,7 @@ from processor.stores import Stores
 CORPUS = Path(__file__).resolve().parent / "fixtures" / "parity"
 HTML = (CORPUS / "inputs" / "agenda.html").read_bytes()
 BLANK_PDF = (CORPUS / "inputs" / "scanned.pdf").read_bytes()
+SCAN_PDF = (CORPUS / "inputs" / "scanned_3_pages.pdf").read_bytes()
 SPEC = {"extraction": {"algorithm": "css", "selector": "#main"}}
 NOW = datetime(2026, 9, 30, 12, 0, tzinfo=UTC)
 GiB = 1024**3
@@ -248,6 +249,27 @@ async def test_empty_stores_nothing(h: Harness) -> None:
     assert fact.empty is True
     assert (fact.output_digest, fact.output_uri, fact.output_size_bytes) == (None, None, 0)
     assert not any(h.output.root.rglob("*.bin"))
+
+
+async def test_a_scan_is_empty_under_full_page_and_stores_its_digest_under_raw_bytes(
+    h: Harness,
+) -> None:
+    # #245's done-when, a [full_page, raw_bytes] spec list as its issuer walks it, through
+    # the real child.
+    h.run_child = run_in_child
+    for algorithm in ("full_page", "raw_bytes"):
+        message = h.message(
+            SCAN_PDF,
+            media_type="application/pdf",
+            source_spec={"extraction": {"algorithm": algorithm}},
+        )
+        assert (await h.run(message)).action == "ack"
+    text, digest = h.publisher.facts
+    assert (text.empty, text.output_uri) == (True, None)
+    assert digest.empty is False
+    (stored,) = h.output.root.rglob("*.bin")
+    assert stored.read_text() == "sha256:" + hashlib.sha256(SCAN_PDF).hexdigest()
+    assert digest.output_digest == "sha256:" + hashlib.sha256(stored.read_bytes()).hexdigest()
 
 
 async def test_underivable_spec_fingerprint_is_none(h: Harness) -> None:

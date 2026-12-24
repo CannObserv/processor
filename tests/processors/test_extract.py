@@ -129,6 +129,13 @@ def test_the_corpus_covers_the_refusals_and_the_dispatched_essences() -> None:
         "refused_include_description_on_html",
         "refused_include_description_on_non_feed_xml",
     } <= REFUSED
+    # 0.59.0 (cannobserv#914, #245): a type with no text honours no selector, and
+    # raw_bytes takes nothing that narrows it.
+    assert {
+        "refused_css_on_docx",
+        "refused_raw_bytes_with_selector",
+        "refused_raw_bytes_with_ignore_selectors",
+    } <= REFUSED
 
 
 @pytest.mark.parametrize(
@@ -178,6 +185,54 @@ def test_ignore_selectors_removes_the_matched_elements() -> None:
     text = _run(case).text
     assert b"Sidebar text" not in text
     assert b"Work session on cannabis retail licensing" in text
+
+
+def _case(case_id: str) -> dict:
+    (case,) = [c for c in CASES if c["id"] == case_id]
+    return case
+
+
+@pytest.mark.parametrize(
+    "case_id",
+    ["raw_bytes_scanned_pdf", "raw_bytes_docx", "raw_bytes_xlsx", "raw_bytes_none_essence"],
+)
+def test_raw_bytes_is_the_input_s_digest_whatever_the_type(case_id: str) -> None:
+    # Worked out here, not by co-core (cannobserv#914, #245). The spec picks the
+    # extractor, so a dispatch on media_type alone refuses these.
+    case = _case(case_id)
+    raw = (CORPUS / "inputs" / case["input"]).read_bytes()
+    assert _run(case).text == b"sha256:" + hashlib.sha256(raw).hexdigest().encode()
+
+
+def test_raw_bytes_of_nothing_is_empty() -> None:
+    assert extract(b"", "application/pdf", {"extraction": {"algorithm": "raw_bytes"}}).empty
+
+
+@pytest.mark.parametrize("case_id", ["pdf_scanned_three_pages", "docx_full_page"])
+def test_a_document_with_no_text_is_empty_so_the_next_spec_runs(case_id: str) -> None:
+    # Until 0.59.0 the scan was two newlines and the Word file HTML garbage (#245).
+    assert _run(_case(case_id)).empty
+
+
+@pytest.mark.parametrize(
+    ("case_id", "same_as"),
+    [("pdf_aes256", "pdf_text"), ("pdf_x_pdf", "pdf_text"), ("csv_application_csv", "csv")],
+)
+def test_the_same_document_gives_the_same_text(case_id: str, same_as: str) -> None:
+    # Encrypted without a password to open it (cannobserv#918), or under an alias type.
+    assert _run(_case(case_id)).text == _run(_case(same_as)).text != b""
+
+
+@pytest.mark.parametrize(
+    ("media_type", "body"),
+    [("application/x-pdf", b"not a pdf"), ("application/csv", "a,\xe9\n".encode("latin-1"))],
+    ids=["x_pdf", "csv_latin1"],
+)
+def test_an_alias_type_that_does_not_parse_is_a_value_error(media_type: str, body: bytes) -> None:
+    # HTML text until 0.59.0; now an extraction_error, as under the usual type (#245).
+    with pytest.raises(ValueError) as raised:
+        extract(body, media_type, {"extraction": {"algorithm": "full_page"}})
+    assert not isinstance(raised.value, UnsupportedExtractionError)
 
 
 def test_the_feed_golden_is_co_cores_own_pin() -> None:

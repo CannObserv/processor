@@ -4,10 +4,11 @@ Parity must not be self-referential: Processor's tests assert its pure core
 (``processors/extract.py``) reproduces what co-core's extractors compute for the same
 bytes, spec and essence (spec §7). This script therefore imports nothing from
 Processor, only the stdlib and ``co_core.pure.extract``, and spells the path itself:
-essence → ``extractor_for_essence`` with ``{**extraction_config_from_spec,
-**extraction_overrides_for_essence}`` → ``canonical_text``. That is Watcher's path at
-``a5d6f34``, except that Watcher dispatched through its ``ServiceRegistry``, whose map
-was entry for entry co-core's ``EXTRACTOR_BY_ESSENCE`` (spec Open Question 3). Since
+config ``{**extraction_config_from_spec, **extraction_overrides_for_essence}`` →
+``extractor_for_config(config, essence)`` → ``canonical_text``. That is Watcher's path
+at ``a5d6f34``, except that Watcher dispatched on the essence alone, through its
+``ServiceRegistry``, whose map was entry for entry co-core's ``EXTRACTOR_BY_ESSENCE``
+(spec Open Question 3); the config decides first since ``raw_bytes`` (#245). Since
 watcher#350 nothing else extracts, so co-core is the oracle.
 
 The v1 goldens were Watcher's (``_extract_and_fingerprint``, Watcher ``a5d6f34``,
@@ -29,7 +30,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from co_core.pure.extract.canonical import canonical_text, canonical_text_fingerprint
-from co_core.pure.extract.dispatch import extractor_for_essence
+from co_core.pure.extract.dispatch import extractor_for_config
 from co_core.pure.extract.errors import UnsupportedExtractionError
 from co_core.pure.extract.extraction_defaults import extraction_config_from_spec
 from co_core.pure.extract.media_type import extraction_overrides_for_essence
@@ -43,7 +44,7 @@ def golden(raw: bytes, essence: str | None, spec: dict) -> dict:
     refusal, when co-core can't honour the spec for this essence."""
     try:
         config = {**extraction_config_from_spec(spec), **extraction_overrides_for_essence(essence)}
-        chunks = extractor_for_essence(essence).extract(raw, config=config).chunks
+        chunks = extractor_for_config(config, essence).extract(raw, config=config).chunks
     except UnsupportedExtractionError as exc:
         return {"refused": type(exc).__name__}
     try:

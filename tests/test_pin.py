@@ -28,7 +28,7 @@ import pytest
 
 from processor.processors.extract import LOCAL_GENERATION, PROCESSOR_VERSION
 
-EXPECTED = "0.58.0"
+EXPECTED = "0.59.0"
 ROOT = Path(__file__).resolve().parent.parent
 PINNED = ("co-core", "co-core-aio", "co-core-sync")
 SRC = ROOT / "src" / "processor"
@@ -39,13 +39,17 @@ GENERATION = 4
 # into text beside co-core itself. Moved together with GENERATION (#71: pypdf 6.21.2;
 # #112: pypdf 6.21.4; #138: soupsieve 4.1.1, by override past co-core's cap; #140:
 # soupsieve 4.1.3 with co-core 0.51.1, which floors it at 4.1 itself; #246: pypdf 7.4.2
-# with co-core 0.58.0, whose own floor is 7.2.0).
+# with co-core 0.58.0, whose own floor is 7.2.0; #245: cryptography with co-core 0.59.0,
+# whose extra asks for pypdf[crypto], and it decrypts what pypdf reads).
 EXTRACTION_STACK = {
     "beautifulsoup4": "4.15.0",
+    "cffi": "2.1.1",
+    "cryptography": "50.0.1",
     "et-xmlfile": "2.0.0",
     "html5lib": "1.1",
     "lxml": "6.1.3",
     "openpyxl": "3.1.5",
+    "pycparser": "3.0",
     "pypdf": "7.4.2",
     "python-jsonpath": "2.2.2",
     "six": "1.17.0",
@@ -99,16 +103,23 @@ def _lock_versions() -> dict[str, str]:
 
 
 def _extraction_stack(extra: str = "extract") -> dict[str, str]:
-    # Walk the lock from a co-core extra, so a new transitive dependency counts.
+    # Walk the lock from a co-core extra, so a new transitive dependency counts, one
+    # behind a dependency's own extra included (pypdf[crypto], #245).
     packages = _lock_packages()
-    todo = [d["name"] for d in packages["co-core"]["optional-dependencies"][extra]]
-    seen: set[str] = set()
+    todo = list(packages["co-core"]["optional-dependencies"][extra])
+    seen: set[tuple[str, str | None]] = set()
     while todo:
-        name = todo.pop()
-        if name not in seen:
-            seen.add(name)
-            todo.extend(d["name"] for d in packages[name].get("dependencies", []))
-    return {name: packages[name]["version"] for name in sorted(seen)}
+        dep = todo.pop()
+        package = packages[dep["name"]]
+        for part in (None, *dep.get("extra", [])):
+            if (dep["name"], part) not in seen:
+                seen.add((dep["name"], part))
+                todo.extend(
+                    package.get("dependencies", [])
+                    if part is None
+                    else package["optional-dependencies"][part]
+                )
+    return {name: packages[name]["version"] for name in sorted({n for n, _ in seen})}
 
 
 def _moved(
@@ -167,10 +178,12 @@ def test_pyproject_installs_the_align_extra() -> None:
 
 
 def test_the_stack_walk_sees_the_extract_extra_and_its_dependencies() -> None:
-    # Control: the walk reaches co-core's direct extras and a dependency of theirs
-    # (html5lib -> webencodings), and leaves co-core's base deps (dateparser) out.
+    # Control: the walk reaches co-core's direct extras, a dependency of theirs
+    # (html5lib -> webencodings) and one behind their extras (pypdf[crypto] ->
+    # cryptography -> cffi), and leaves co-core's base deps (dateparser) out.
     stack = _extraction_stack()
     assert {"pypdf", "lxml", "html5lib", "webencodings"} <= stack.keys()
+    assert {"cryptography", "cffi"} <= stack.keys()
     assert "dateparser" not in stack
 
 

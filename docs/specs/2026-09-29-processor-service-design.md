@@ -310,6 +310,24 @@ on `co-processor`.
 - Notice to Watcher (CannObserv/watcher#394) and Archiver
   (CannObserv/archiver#723), not coordination: the contract didn't move.
 
+**Amended 2026-12-23 (co-core 0.59.0, `raw_bytes`, processor#245):**
+- The pin moves from 0.58.0 to **0.59.0** (D5, Sections 2, 5 and 7):
+  `processor_version` is `0.59.0+4`. No existing golden moved, text or media.
+- **`extract` honours `raw_bytes`** (cannobserv#914): the text is the input's own
+  `sha256:<hex>`, for any type. The spec picks it, not the type, so dispatch is
+  `extractor_for_config(config, media_type)` (Section 3).
+- **A document with no text is `empty`:** a Word, PowerPoint, zip or image type,
+  and a PDF with no text on any page. A selector on one of those types is
+  refused, as on a PDF (Section 4). So a `[full_page, raw_bytes]` spec list
+  compares a document by its text when it has any, by its bytes when it doesn't.
+- `application/x-pdf` and `application/csv` reach the PDF and CSV extractors, so
+  a body that doesn't parse as its type is an `extraction_error`.
+- **`cryptography` joins the extraction stack** (cannobserv#918): co-core's extra
+  asks for `pypdf[crypto]`, so an AES-encrypted PDF that opens without a password
+  no longer depends on `google-auth` (Section 5).
+- Notice to Watcher (CannObserv/watcher#394) and Archiver
+  (CannObserv/archiver#714), not coordination: the contract didn't move.
+
 ---
 
 ## Why a new service
@@ -352,7 +370,7 @@ state and UI it should not have).
 | D2 | **Headless and stateless in v1**: no UI, no database. Idempotency is the write-if-absent store; correlation and dedupe are the issuer's (by `command_id`). |
 | D3 | **Own identities**: broker ACL user, GCS service account, bucket, tailnet tag. Observo's broker#62 `observo` user is stripped. |
 | D4 | **Own bucket** `gs://co-gcs-processor`, derived outputs only, so each reader's grant is a plain bucket-level `objectViewer`. *Amended 2026-11-15 (processor#130): was "Watcher's read grant"; Watcher's reader retired on watcher#420.* |
-| D5 | **co-core pinned exactly; Processor owns the pin** (0.58.0 today, processor#246). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
+| D5 | **co-core pinned exactly; Processor owns the pin** (0.59.0 today, processor#245). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
 | D6 | **Extraction runs in a killable child process** with a timeout and an address-space limit, never a thread. |
 | D7 | Broker `NOPERM` and `OOM` are **transient**; a reclaim **re-runs** the extraction (no dedupe key). |
 | D8 | **v1 scope is #629's requirements only.** |
@@ -395,7 +413,7 @@ processor-version pin on the command; no job API — the bus is the interface.
 | Thing | Value |
 |---|---|
 | Repo | `CannObserv/processor` — Python 3.12, uv, hatchling src layout |
-| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.58.0` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
+| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.59.0` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
 | CI | the index's token minted through WIF as `co-pypi-reader` (org var `GCP_WIF_PROVIDER`), as in the other cohort repos (amended 2026-11-06, #121) |
 | VM | exe.dev `co-processor`, 8 GB, default `exeuntu` image, tag `processor` |
 | Service | systemd unit `processor`: `MemoryMax` below VM RAM, `Restart=on-failure`, `OOMPolicy=continue` (Section 4). Runs as its own user `processor` (no sudo, not in `docker`, no home), from a read-only release at `/srv/processor/live` that `scripts/deploy.sh` builds from a commit on `origin/main` (amended 2026-10-06, #2: the cohort's release standard, broker#22 / status#9) |
@@ -486,11 +504,12 @@ Serial: one command at a time.
    with that store's `open(input_digest)`; re-hash the bytes and compare to
    `input_digest`. Each extra input, `{uri, digest}`, is read the same way, and
    its failure says `extra input <i>` in the detail (processor#197).
-4. **Extract** — in the child process (below), the pure core:
-   `extractor_for_essence(command.media_type)`; config =
+4. **Extract** — in the child process (below), the pure core: config =
    `extraction_config_from_spec(source_spec)` with
    `extraction_overrides_for_essence(command.media_type)` merged over it;
-   `bytes = canonical_text(result.chunks)`. The command's `media_type` is
+   `extractor_for_config(config, command.media_type)`, which reads `raw_bytes`
+   from the config before it looks at the type (amended 2026-12-23,
+   processor#245); `bytes = canonical_text(result.chunks)`. The command's `media_type` is
    already resolved by the issuer (cannobserv#486 D1) — do not re-resolve or
    sniff.
    The media transforms (processor#197) run the same way, in the child:
@@ -640,14 +659,14 @@ above. Elsewhere (a terminal, `systemd-run --pipe`) there is no prefix
 | Malformed digest, or an `input_uri` no allowlisted store recognizes; the same for an extra input; or the wrong number of `extra_inputs` for the processor (amended 2026-12-18, processor#197) | `invalid_input`, terminal (issuer does not re-fetch) | yes |
 | Input bytes gone, or the download fails its checksum (`DataCorruption`, amended 2026-09-30) | `input_unreadable`, terminal for the command (issuer re-fetches, capped) | yes |
 | Bytes hash ≠ `input_digest` | `input_digest_mismatch`, terminal | yes |
-| Extractor raises, including `MemoryError` under `RLIMIT_AS`, a JSON body co-core can't parse (`ValueError`, as for PDF and XML), and a spec co-core refuses (`UnsupportedExtractionError` since 0.32.0, cannobserv#523; on 0.51.1: `regex`, an empty `xpath` or `jsonpath`, an invalid `xpath`, `jsonpath` or CSS selector, an unknown algorithm, `xpath` on PDF / CSV / JSON, `css` on XML / PDF / CSV / JSON, `jsonpath` on anything but JSON, `ignore_selectors` on anything but HTML, an `include_description` that isn't a bool, and a true one on any algorithm but `full_page` or on any body but an RSS or Atom feed), amended 2026-10-12, 2026-10-20 and 2026-11-23. For the media transforms (amended 2026-12-18, processor#197): a spec `FeaturesSpec` / `AlignSpec` refuses or one naming another `algorithm_version` (`UnsupportedSpecError`), bytes libsndfile can't decode or not 16 kHz mono (`FeaturesInputError`), an input that isn't an envelope (`FeaturesFormatError`), envelopes of different versions or rates (`AlignInputError`); all `ValueError`s | `extraction_error`, terminal | yes |
+| Extractor raises, including `MemoryError` under `RLIMIT_AS`, a JSON body co-core can't parse (`ValueError`, as for PDF and XML), and a spec co-core refuses (`UnsupportedExtractionError` since 0.32.0, cannobserv#523; on 0.51.1: `regex`, an empty `xpath` or `jsonpath`, an invalid `xpath`, `jsonpath` or CSS selector, an unknown algorithm, `xpath` on PDF / CSV / JSON, `css` on XML / PDF / CSV / JSON, `jsonpath` on anything but JSON, `ignore_selectors` on anything but HTML, an `include_description` that isn't a bool, and a true one on any algorithm but `full_page` or on any body but an RSS or Atom feed; since 0.59.0, any selector on a type with no text, and a `selector` or `ignore_selectors` beside `raw_bytes`), amended 2026-10-12, 2026-10-20, 2026-11-23 and 2026-12-23. For the media transforms (amended 2026-12-18, processor#197): a spec `FeaturesSpec` / `AlignSpec` refuses or one naming another `algorithm_version` (`UnsupportedSpecError`), bytes libsndfile can't decode or not 16 kHz mono (`FeaturesInputError`), an input that isn't an envelope (`FeaturesFormatError`), envelopes of different versions or rates (`AlignInputError`); all `ValueError`s | `extraction_error`, terminal | yes |
 | Child timeout (its transform's: `extract` and `audio_features` 120 s, `align` 240 s; amended 2026-12-18) or crash, a child that exits before reading its request (70, an import failure), a malformed result, or a non-transient raise inside the handler (the read, the store); amended 2026-12-20, processor#224 | — | no; the 3rd attempt publishes `attempts_exhausted`, terminal, and acks (`extraction_error` before co-core 0.54.13) |
 | A non-transient exception escaping the handler (a bug, or an ack or dead-letter refused), amended 2026-09-30, 2026-10-02, 2026-10-05 and 2026-10-17 | at the cap, `dead_lettered`, terminal, unless this entry's fact already went out (a fact published before a refused ack stands) | no; counted like a strike, and the 3rd attempt publishes, then dead-letters the entry with the exception as its reason. A dead-letter that does not land is retried alone, without running the command again (#28) |
 | GCS 5xx / 429 / timeout / auth; broker `NOPERM`; broker `OOM command not allowed`; broker `MISCONF` / `BUSY` / `MASTERDOWN` / `TRYAGAIN` / `CLUSTERDOWN` / `NOREPLICAS` (amended 2026-09-30) | — | no; the entry is reclaimed |
 | A non-transient publish failure (e.g. `WRONGTYPE`, or a bug in serialization), amended 2026-09-30, 2026-10-02, 2026-10-05 and 2026-10-17 | at the cap, `dead_lettered`, terminal, best effort (the same refusal usually refuses it too) | no; counted like a strike, and the 3rd attempt dead-letters the entry (retried alone if it does not land, #28) |
 
-- **`unsupported_media_type` is never emitted in v1** — `extractor_for_essence`
-  is total (HTML for anything unknown).
+- **`unsupported_media_type` is never emitted in v1** — `extractor_for_config`
+  is total (HTML for anything unknown; no text for a type known to hold none).
 - **The retry cap is counted in memory**, per stream entry id: `+xpending` is
   withheld and `XAUTOCLAIM` returns no delivery count. A parent restart resets
   it; with the child's `RLIMIT_AS`, parent restarts are rare and a poison
@@ -806,9 +825,10 @@ reclaim re-running (not re-publishing) the extraction.
   own logic (config merging, dispatch) changes, or the **extraction stack**
   moves outside a co-core bump (amended 2026-10-24, processor#71).
   - The extraction stack is the transitive closure of co-core's `extract` extra
-    in `uv.lock`: beautifulsoup4, et-xmlfile, html5lib, lxml, openpyxl, pypdf,
-    python-jsonpath, six, soupsieve, typing-extensions, webencodings. co-core
-    floors them loosely (`pypdf>=7.2.0,<8`), so a re-lock can move output under
+    in `uv.lock`: beautifulsoup4, cffi, cryptography, et-xmlfile, html5lib, lxml,
+    openpyxl, pycparser, pypdf, python-jsonpath, six, soupsieve,
+    typing-extensions, webencodings. co-core floors them loosely
+    (`pypdf[crypto]>=7.2.0,<8`), so a re-lock can move output under
     an unchanged `processor_version`, and Watcher's Option A reads a moved
     fingerprint under an unchanged version as a content change, notified.
     `tests/test_pin.py` holds the stack's versions in the lock and the venv.
@@ -846,7 +866,8 @@ reclaim re-running (not re-publishing) the extraction.
     version. `to_spec()` names it, which is why the issuer sends it whole. A
     spec that omits it is accepted, as co-core's model accepts it; refusing it
     would be a contract change, raised on CannObserv/archiver#662.
-- **co-core `==0.58.0`** since processor#246 (2026-12-23). Before it, `==0.55.0`
+- **co-core `==0.59.0`** since processor#245 (2026-12-23). Before it, `==0.58.0`
+  since processor#246 (2026-12-23), `==0.55.0`
   since processor#233 (2026-12-22), `==0.54.13`
   since processor#224 (2026-12-20), `==0.54.10`
   since processor#197 (2026-12-18), `==0.51.1`
@@ -858,6 +879,32 @@ reclaim re-running (not re-publishing) the extraction.
   from the first shadow command. Since D5's 2026-10-10 amendment, Watcher's lock
   no longer constrains this pin. Processor needs `GcsBlobStore` (0.19.3+), the
   `content.process` types (0.19.4) and `store_reporting` (0.41.0).
+  - **Across 0.58.0 → 0.59.0,** code moves under `pure/extract/` only (the
+    import-closure diff, processor#202). `models/changes.py` and `canonical.py`
+    move in docstrings.
+    - **`raw_bytes`** (cannobserv#914) was refused before, so no fact carries one.
+      Empty input is `empty`, never the digest of nothing.
+    - **Types with no text** were HTML garbage before: Word, PowerPoint, zip and
+      image types. SVG still extracts, and so does `application/vnd.ms-excel`,
+      which servers also send for a CSV. An HTML page served as
+      `application/msword` had text, and is now `empty`.
+    - **A PDF with no text on any page** gives no chunks. A scan of two or more
+      pages was newlines before, not `empty`. A PDF with text on any page is
+      unchanged, blank pages included. Over #246's 107 sample PDFs, 1 moved: 3
+      blank pages, to `empty`.
+    - **Still not `empty`:** an `xpath` or `jsonpath` matching several nodes, all
+      without text, gives newlines.
+    - **`application/x-pdf` and `application/csv`** went to HTML before. A valid
+      one's text therefore moves, and one that doesn't parse (a CSV that isn't
+      UTF-8, say) is an `extraction_error`.
+    - **`cryptography`** (cannobserv#918) comes through `pypdf[crypto]`, with
+      `cffi` and `pycparser`. The lock already held all three, so no version
+      moved. It decrypts, so a move outside a co-core bump is a generation bump,
+      a security fix included.
+    - No existing golden moved, text or media, and the real corpus held. Notice,
+      not coordination: no model or `canonical_text` moved. The lock moves the
+      three co-core packages only, and the generation stays 4: Processor's
+      change of dispatch lands with the release.
   - **Across 0.55.0 → 0.58.0,** `pure/extract/pdf.py` is the only code that moves
     in what Processor loads (the import-closure diff, processor#202).
     - **pypdf 6.21.4 → 7.4.2,** for GHSA-vxwm-8m4v-3m2w. co-core's extra now
@@ -875,9 +922,9 @@ reclaim re-running (not re-publishing) the extraction.
     - **An unreadable page** raises `ValueError` (`Failed to extract PDF text: …`)
       where pypdf's own error came through. The child already caught both, so
       the fact stays `extraction_error`.
-    - **AES-encrypted PDFs need `cryptography`,** which only `google-auth` brings
-      in: 7 of the 22 encrypted samples fail without it. That predates this bump.
-      co-core's extra declares it from the release after 0.58.0 (cannobserv#918).
+    - **AES-encrypted PDFs need `cryptography`,** which only `google-auth` brought
+      in: 7 of the 22 encrypted samples fail without it. That predated this bump.
+      co-core's extra declares it since 0.59.0 (cannobserv#918).
     - Notice, not coordination: no model or `canonical_text` moved. The lock
       moves the three co-core packages and pypdf only.
   - **Across 0.54.13 → 0.55.0,** co-core's code moves in `pure/align` only:
@@ -1047,8 +1094,8 @@ TDD, red first.
 
 - **Pure core — golden-digest parity.** A corpus of HTML / PDF / CSV / XML
   fixtures, each with a spec and resolved `media_type`, asserting `output_digest`
-  and `empty`, or the refusal. Include: a one-page scanned PDF (one empty chunk →
-  `empty`, not a failure); an unknown essence (→ HTML); a spec whose
+  and `empty`, or the refusal. Include: a one-page scanned PDF (`empty`,
+  not a failure); an unknown essence (→ HTML); a spec whose
   `spec_fingerprint` raises (→ `None`).
   - **XML and refusals (amended 2026-10-12, processor#29).** Each XML essence:
     an RSS feed (co-core's own trimmed copy of Tailscale's security bulletins,
@@ -1067,10 +1114,18 @@ TDD, red first.
     HTML-fallback case uses `application/x-unknown`, and a test holds it outside
     `EXTRACTOR_BY_ESSENCE`. JSON parse failures come back `raised` through the
     child, as a PDF parse failure does.
+  - **No text, and `raw_bytes` (amended 2026-12-23, processor#245).** A scan of
+    three pages and a Word file are `empty`, and `css` on the Word file is
+    refused. `raw_bytes` gives each input's digest, worked out in the test, for a
+    scan, a Word file, a spreadsheet and no type at all; a `selector` or
+    `ignore_selectors` beside it is refused. `application/x-pdf`,
+    `application/csv` and an AES-encrypted copy of `minutes.pdf` give the text
+    their plain counterparts give. The encrypted PDF also extracts through the
+    contained child, and one that needs a password comes back `raised`.
   - **The golden source (amended 2026-10-10, processor#47).** The v1 goldens
     were Watcher's: `_extract_and_fingerprint` at Watcher `a5d6f34`, on co-core
     0.19.7. watcher#350 deleted that code. `scripts/gen_parity_goldens.py` now
-    drives co-core's pure extract API directly (`extractor_for_essence`,
+    drives co-core's pure extract API directly (`extractor_for_config`,
     `extraction_config_from_spec`, `extraction_overrides_for_essence`,
     `canonical_text`, `spec_fingerprint`), and imports nothing from Processor,
     which a test checks. On 0.19.7 it reproduced every v1 golden byte for byte
@@ -1113,7 +1168,7 @@ TDD, red first.
     compared with `co_core.pure.align` in-process. Its first run, on a real
     pair, is on processor#197.
 - **Pin test.** The lock's co-core equals the expected exact version and
-  `processor_version(LOCAL_GENERATION) == "0.58.0+4"` — a bump is a deliberate,
+  `processor_version(LOCAL_GENERATION) == "0.59.0+4"` — a bump is a deliberate,
   test-failing act. So is moving the extraction stack (Section 5, processor#71,
   processor#112, processor#138, processor#140).
 - **Shells — one test per Section 4 row.** Input/output stores: a local co-core
@@ -1186,14 +1241,14 @@ writing-plans for v1 there. Implementation happens on `co-processor`.
 
 ---
 
-## Contract quick reference (co-core 0.19.4–0.58.0, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, the media transforms' additions, in 0.54.10, and `attempts_exhausted` with the failure fact's `processor_version`, in 0.54.13)
+## Contract quick reference (co-core 0.19.4–0.59.0, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, the media transforms' additions, in 0.54.10, `attempts_exhausted` with the failure fact's `processor_version`, in 0.54.13, and `extractor_for_config`, in 0.59.0)
 
 | Need | Name | Module |
 |---|---|---|
 | Stream / group / DLQ | `CONTENT_PROCESS`, `CONTENT_DERIVED`, `group_name`, `dlq_name` | `co_core.pure.adapters.bus.streams` |
 | Decode | `from_wire` | `co_core.pure.adapters.bus.envelope` |
 | Command / facts | `ContentProcessCommand`, `ProcessingCompleteEmit`, `ProcessingFailedEmit`, `ProcessingFailureReason` (`dead_lettered` since 0.37.0, `attempts_exhausted` since 0.54.13); `ProcessingFailedEmit.processor_version` (since 0.54.13) | `co_core.pure.models.changes` |
-| Dispatch | `extractor_for_essence` | `co_core.pure.extract.dispatch` (needs the `extract` extra) |
+| Dispatch | `extractor_for_config` (since 0.59.0; `extractor_for_essence` refuses `raw_bytes`) | `co_core.pure.extract.dispatch` (needs the `extract` extra) |
 | Config | `extraction_config_from_spec` | `co_core.pure.extract.extraction_defaults` |
 | Refusal (0.32.0+) | `UnsupportedExtractionError` (a `ValueError`) | `co_core.pure.extract.errors` |
 | Essence overrides | `extraction_overrides_for_essence` | `co_core.pure.extract.media_type` |
@@ -1207,8 +1262,8 @@ writing-plans for v1 there. Implementation happens on `co-processor`.
 
 Field rules the Emit classes enforce: `output_digest` is `sha256:<hex>`
 (`canonical_text_fingerprint`), `input_digest` is bare hex; `empty ⇔
-canonical_text(chunks) == b""` — bytes, not chunk count (`PdfExtractor` emits a
-chunk per blank page); when `empty`, `output_digest` and `output_uri` are `None`
+canonical_text(chunks) == b""` — bytes, not chunk count (a `jsonpath`
+that matches one empty string is one chunk); when `empty`, `output_digest` and `output_uri` are `None`
 and `output_size_bytes` is `0`; `output_media_type` must be
 `CANONICAL_TEXT_MEDIA_TYPE` (since 0.54.10, one of the three processors' types:
 the registry pairs each with its processor); `spec_fingerprint` is `None` if the derivation
