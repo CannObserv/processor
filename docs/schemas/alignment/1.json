@@ -177,7 +177,7 @@
           ]
         },
         "start_windows": {
-          "description": "The windows this boundary was judged on. From algorithm_version 3, one that can't lie in both recordings is left out.",
+          "description": "The windows this boundary was judged on. From algorithm_version 3, those past the reference's end are left out, and those outside the target where a trusted offset places them there.",
           "type": "integer"
         },
         "start_agreeing": {
@@ -185,7 +185,7 @@
           "type": "integer"
         },
         "end_windows": {
-          "description": "The windows this boundary was judged on. From algorithm_version 3, one that can't lie in both recordings is left out.",
+          "description": "The windows this boundary was judged on. From algorithm_version 3, those past the reference's end are left out, and those outside the target where a trusted offset places them there.",
           "type": "integer"
         },
         "end_agreeing": {

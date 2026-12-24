@@ -941,8 +941,9 @@ reclaim re-running (not re-publishing) the extraction.
       from its one neighbour, so it can take a wrong offset across a cut within
       about 2 s of the recording's edge (25 of 1,080 boundaries on
       cannobserv#906's hostile grid, 0 at version 2).
-    - **Two counts change meaning.** `*_windows` leaves out windows that can't lie
-      in both recordings, and `*_agreeing` is 0 when no cluster formed. Don't
+    - **Two counts change meaning.** `*_windows` leaves out windows past the
+      reference's end, and those outside the target where a trusted offset places
+      them there, and `*_agreeing` is 0 when no cluster formed. Don't
       compare them across versions.
     - **The goldens show little of it.** Their four Segments are measured and none
       is short, so `alignment.json` moved in `algorithm_version`,
