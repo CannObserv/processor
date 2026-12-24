@@ -112,6 +112,8 @@ def test_align_reproduces_the_golden() -> None:
     for ours, theirs in zip(document.segments, golden.segments, strict=True):
         assert ours.start_offset == pytest.approx(theirs.start_offset, abs=1e-3)
         assert ours.end_offset == pytest.approx(theirs.end_offset, abs=1e-3)
+        for name in SINCE_V3:
+            assert getattr(ours, name) == getattr(theirs, name), name
 
 
 @pytest.mark.skipif(not ON_HOST, reason="the byte pin is co-processor's")
