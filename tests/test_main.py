@@ -19,7 +19,6 @@ from co_core.pure.adapters.bus.streams import CONTENT_DERIVED, CONTENT_PROCESS, 
 from co_core.pure.models.changes import ContentProcessCommandEmit, ProcessingCompleteEvent
 from co_core_sync.drivers.blobstore.local import LocalBlobStore
 from redis.asyncio import Redis
-from redis.exceptions import ConnectionError as RedisConnectionError
 
 from processor.__main__ import main
 from processor._contain import landlock_abi, strongest_available
@@ -29,7 +28,7 @@ from processor.settings import Settings
 
 pytestmark = pytest.mark.integration
 
-URL = "redis://localhost:6379/15"
+DB = 15
 SERVICE = Path(__file__).resolve().parent.parent / "deploy" / "processor.service"
 HTML = (Path(__file__).parent / "fixtures" / "parity" / "inputs" / "agenda.html").read_bytes()
 
@@ -45,13 +44,17 @@ def _restore_root_logging():
     root.setLevel(level)
 
 
+@pytest.fixture(autouse=True)
+def _pytest_is_not_the_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    # main(["run"]) in this process would make pytest itself undumpable, for good (#252).
+    # test_run_is_undumpable_before_it_reads_anything holds the call; test_contain.py,
+    # what it does.
+    monkeypatch.setattr("processor.__main__.make_undumpable", lambda: None)
+
+
 @pytest.fixture
-async def admin():
-    client = Redis.from_url(URL, decode_responses=True)
-    try:
-        await client.ping()
-    except RedisConnectionError:
-        pytest.skip("the scratch valkey-server is not running on localhost:6379")
+async def admin(scratch_bus):
+    client = Redis.from_url(scratch_bus.url(DB), decode_responses=True)
     await client.flushdb()
     yield client
     await client.flushdb()
@@ -59,9 +62,9 @@ async def admin():
 
 
 @pytest.fixture
-def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+def env(scratch_bus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     values = {
-        "CO_PROCESSOR_BUS_URL": URL,
+        "CO_PROCESSOR_BUS_URL": scratch_bus.url(DB),
         "CO_PROCESSOR_STORE_BACKEND": "local",
         "CO_PROCESSOR_LOCAL_INPUT_ROOT": str(tmp_path / "in"),
         "CO_PROCESSOR_LOCAL_OUTPUT_ROOT": str(tmp_path / "out"),
@@ -307,7 +310,6 @@ def test_run_refuses_to_start_without_the_containment_it_requires(env, monkeypat
 def test_off_starts_where_containment_is_unavailable(env, monkeypatch, capsys) -> None:
     monkeypatch.setenv("CO_PROCESSOR_CHILD_CONTAINMENT", "off")
     monkeypatch.setattr("processor.__main__.unavailable_reason", lambda: "Landlock ABI 0 < 6")
-    monkeypatch.setattr("processor.__main__.make_undumpable", lambda: None)
 
     def unreachable(settings):
         raise OSError("past the containment check")
