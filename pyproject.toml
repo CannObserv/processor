@@ -8,9 +8,9 @@ dependencies = [
     # Exact, and Processor owns the pin (spec D5, §5). processor_version is
     # "<co-core version>+<LOCAL_GENERATION>", so a bump moves every fact Watcher
     # compares; tests/test_pin.py makes one a deliberate, test-failing act.
-    "co-core[extract,align]==0.59.0",
-    "co-core-aio[bus]==0.59.0",
-    "co-core-sync[gcs]==0.59.0",
+    "co-core[extract,align]==0.60.0",
+    "co-core-aio[bus]==0.60.0",
+    "co-core-sync[gcs]==0.60.0",
     # All three come from the co-pypi index alone ([tool.uv.sources]), each declared
     # here: uv binds a source to a direct dependency only (#121).
     "pydantic>=2.12,<3",
@@ -64,7 +64,7 @@ asyncio_default_fixture_loop_scope = "function"
 tmp_path_retention_count = 1
 tmp_path_retention_policy = "failed"
 markers = [
-    "integration: needs the scratch valkey-server on localhost:6379",
+    "integration: needs a real bus, which the session starts for itself (CI: its service container)",
 ]
 
 [tool.ruff]

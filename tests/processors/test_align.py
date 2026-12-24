@@ -24,7 +24,7 @@ from co_core.pure.align import (
     FeaturesSpec,
 )
 from co_core.pure.align.errors import FeaturesFormatError, FeaturesInputError
-from co_core.pure.align.features import decode_envelope
+from co_core.pure.align.features import decode_envelope, encode_envelope
 from co_core.pure.extract.spec_fingerprint import spec_fingerprint
 
 from processor.processors import TRANSFORMS
@@ -47,6 +47,12 @@ SPEC = GOLDENS["spec"]
 ON_HOST = socket.gethostname() == GOLDENS["host"]
 # co-core's own tolerance for its features golden (tests/co_core/pure/align/test_features.py).
 ENVELOPE_ATOL = 2e-4
+# The golden as version 2 wrote it (co-core 0.59.0), verbatim: what the output bucket
+# holds from before #239, forever. Never regenerated; the generator doesn't know it.
+V2_DOCUMENT = (FIXTURES / "alignment.v2.json").read_bytes()
+V2_SHA256 = "d45b50ec672875bc0a7515b5daa297dceddae9e06a43c555c5ab2cae6e12098f"
+# What version 3 added to each Segment (cannobserv#906), absent from older documents.
+SINCE_V3 = {"start_reason", "end_reason", "start_located", "end_located"}
 
 
 def _golden(name: str) -> bytes:
@@ -275,12 +281,35 @@ def _fields(model: type) -> set[str]:
 
 def test_co_cores_reading_model_mirrors_the_schema() -> None:
     # Processor owns the schema; co-core's model is its mirror (the charter's Specs
-    # rule). Field for field, both ways, at every level.
+    # rule). Field for field, both ways, at every level. The schema's only optional
+    # fields are the four version 3 added, which stored documents lack, so co-core's
+    # model must default them.
     from co_core.pure.align import Piece, SegmentAlignment, Step, TargetCoverage
 
-    assert _fields(AlignmentDocument) == set(SCHEMA["properties"])
-    for model in (Piece, SegmentAlignment, Step, TargetCoverage):
-        assert _fields(model) == set(SCHEMA["$defs"][model.__name__]["properties"]), model
+    levels = [(AlignmentDocument, SCHEMA)] + [
+        (model, SCHEMA["$defs"][model.__name__])
+        for model in (Piece, SegmentAlignment, Step, TargetCoverage)
+    ]
+    for model, schema in levels:
+        assert _fields(model) == set(schema["properties"]), model
+        optional = set(schema["properties"]) - set(schema["required"])
+        assert optional == (SINCE_V3 if model is SegmentAlignment else set()), model
+    defaults = {name: SegmentAlignment.model_fields[name].default for name in SINCE_V3}
+    assert defaults == dict.fromkeys(SINCE_V3)
+
+
+def test_a_version_2_document_still_validates_and_reads() -> None:
+    # Outputs are never deleted, so version 2's stay readable under the same schema.
+    assert _sha256(V2_DOCUMENT) == V2_SHA256
+    document = json.loads(V2_DOCUMENT)
+    assert document["algorithm_version"] == 2
+    assert all(not SINCE_V3 & segment.keys() for segment in document["segments"])
+    _validate(document, SCHEMA)
+    read = AlignmentDocument.model_validate_json(V2_DOCUMENT)
+    assert [s.start_offset for s in read.segments] == [
+        s["start_offset"] for s in document["segments"]
+    ]
+    assert all(getattr(s, name) is None for s in read.segments for name in SINCE_V3)
 
 
 def test_the_golden_document_validates() -> None:
@@ -288,24 +317,84 @@ def test_the_golden_document_validates() -> None:
     _validate(json.loads(outcome.output), SCHEMA)
 
 
-def test_a_document_with_steps_and_refusals_validates() -> None:
-    # The golden has neither steps nor refused boundaries: cut 20 s out of the target's
-    # envelope and ask for a Segment too short to measure.
-    header, series = decode_envelope(_golden("reference_aac.envelope"))
-    cut = np.concatenate([series[:12_000], series[14_000:]]).astype("<f4")
-    from co_core.pure.align.features import encode_envelope
+def _aligned(series: np.ndarray, *spans: tuple[str, int, int]) -> dict:
+    """The document of the reference against ``series``, for spans in seconds."""
+    header, _ = decode_envelope(_golden("reference_aac.envelope"))
+    series = series.astype("<f4")
+    target = encode_envelope(series, samples=series.size * 160, input_digest=header.input_digest)
+    segments = [
+        {"key": key, "start_us": start * 1_000_000, "end_us": end * 1_000_000}
+        for key, start, end in spans
+    ]
+    spec = SPEC | {"segments": segments}
+    return json.loads(align(_golden("reference.envelope"), None, spec, target).output)
 
-    target = encode_envelope(cut, samples=cut.size * 160, input_digest=header.input_digest)
-    spec = SPEC | {
-        "segments": [
-            {"key": "a", "start_us": 5_000_000, "end_us": 100_000_000},
-            {"key": "b", "start_us": 100_000_000, "end_us": 101_000_000},
-            {"key": "c", "start_us": 101_000_000, "end_us": 235_000_000},
-        ]
+
+def _boundaries(document: dict) -> dict[str, tuple[str, str | None]]:
+    return {
+        f"{s['key']}.{side}": (s[f"{side}_status"], s[f"{side}_reason"])
+        for s in document["segments"]
+        for side in ("start", "end")
     }
-    document = json.loads(align(_golden("reference.envelope"), None, spec, target).output)
-    assert document["steps"], "the cut should show as a step"
+
+
+def test_a_document_with_steps_and_refusals_validates() -> None:
+    # The golden has neither steps nor refusals, so no reason appears in it. 20 s cut
+    # out of the target at 120 s: inside b, and on the boundary of c and d.
+    _, series = decode_envelope(_golden("reference_aac.envelope"))
+    cut = np.concatenate([series[:12_000], series[14_000:]])
+
+    inside = _aligned(cut, ("a", 5, 118), ("b", 118, 145), ("e", 145, 235))
+    assert inside["steps"], "the cut should show as a step"
+    assert _boundaries(inside) == {
+        "a.start": ("measured", None),
+        "a.end": ("measured", None),
+        "b.start": ("refused", "cut_short"),
+        "b.end": ("refused", "cut_short"),
+        "e.start": ("measured", None),
+        "e.end": ("measured", None),
+    }
+    _validate(inside, SCHEMA)
+
+    across = _aligned(cut, ("c", 5, 130), ("d", 130, 235))
+    assert _boundaries(across) == {
+        "c.start": ("measured", None),
+        "c.end": ("refused", "blind"),
+        "d.start": ("refused", "blind"),
+        "d.end": ("measured", None),
+    }
+    _validate(across, SCHEMA)
+
+
+def test_a_boundary_the_target_never_reaches_says_so_and_validates() -> None:
+    # The target stops at 200 s, the last Segment at 235 s. Version 3 leaves the windows
+    # past the target's end out of the count, so the Segment's start is measured.
+    _, series = decode_envelope(_golden("reference_aac.envelope"))
+    document = _aligned(series[:20_000], ("a", 5, 100), ("b", 100, 180), ("c", 180, 235))
+    refused = {k: v for k, v in _boundaries(document).items() if v[0] == "refused"}
+    assert refused == {"c.end": ("refused", "outside")}
+    last = document["segments"][-1]
+    assert last["end_offset"] is None and last["end_located"] == 0
+    assert last["start_located"] == last["start_windows"] == 5
     _validate(document, SCHEMA)
+
+
+def test_the_schema_admits_a_reason_it_does_not_know() -> None:
+    # A later version may add one (cannobserv#906): a string, not an enum.
+    document = json.loads(V2_DOCUMENT)
+    segment = document["segments"][0]
+    known = segment | {"start_status": "refused", "start_offset": None}
+    _validate(document | {"segments": [known | {"start_reason": "something_new"}]}, SCHEMA)
+    for wrong in ({"start_reason": 1}, {"end_located": "3"}, {"end_located": 1.5}):
+        with pytest.raises(AssertionError):
+            _validate(document | {"segments": [known | wrong]}, SCHEMA)
+
+
+def test_what_processor_writes_always_carries_the_new_fields() -> None:
+    # Optional for a reader of old documents, never for the writer.
+    outcome = align(_golden("reference.envelope"), None, SPEC, _golden("reference_aac.envelope"))
+    for segment in json.loads(outcome.output)["segments"]:
+        assert SINCE_V3 <= segment.keys()
 
 
 def test_the_validator_refuses_what_the_schema_refuses() -> None:
