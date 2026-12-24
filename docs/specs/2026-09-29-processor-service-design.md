@@ -535,6 +535,9 @@ Serial: one command at a time.
    - **Not covered:** a PDF with no text on any page, which is `empty`; a
      `raw_bytes` output, which is a digest; line breaks within a page, which are
      gone; and every other type, whose lines aren't pages.
+   - **Nor a damaged PDF whose page list names a page that isn't in the file.**
+     pypdf skips the entry without an error, so each later page is one line early,
+     while a viewer still counts it. No real document checked does this.
    The media transforms (processor#197) run the same way, in the child:
    `audio_features(raw, media_type, spec)` and `align(reference, media_type,
    spec, target)` in `processors/align.py`.
