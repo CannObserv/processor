@@ -338,7 +338,7 @@ def _boundaries(document: dict) -> dict[str, tuple[str, str | None]]:
     }
 
 
-def test_a_document_with_steps_and_refusals_validates() -> None:
+def test_a_document_with_steps_refusals_and_inheritance_validates() -> None:
     # The golden has neither steps nor refusals, so no reason appears in it. 20 s cut
     # out of the target at 120 s: inside b, and on the boundary of c and d.
     _, series = decode_envelope(_golden("reference_aac.envelope"))
@@ -364,6 +364,13 @@ def test_a_document_with_steps_and_refusals_validates() -> None:
         "d.end": ("measured", None),
     }
     _validate(across, SCHEMA)
+
+    # f is too short to measure, between two that agree: refused first, then inherited,
+    # which clears its reason.
+    between = _aligned(cut, ("a", 5, 100), ("f", 100, 101), ("g", 101, 235))
+    assert _boundaries(between)["f.start"] == _boundaries(between)["f.end"] == ("inherited", None)
+    assert between["segments"][1]["start_offset"] is not None
+    _validate(between, SCHEMA)
 
 
 def test_a_boundary_the_target_never_reaches_says_so_and_validates() -> None:
