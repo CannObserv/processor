@@ -207,14 +207,14 @@
           ]
         },
         "start_reason": {
-          "description": "Why the boundary was refused; null when it wasn't. Absent before algorithm_version 3. Not an enum: a later version may add a reason, and co-core's SegmentAlignment lists today's.",
+          "description": "Why the boundary was refused; null when it wasn't. Absent before algorithm_version 3. Today's: blind (its content may lie in a step), too_short (the Segment holds too few windows), cut_short (a step leaves too few), outside (too few fit inside both recordings), no_run (no consecutive windows agree), minority (too few of the windows agree), spread (they agree, but vary too much). Not an enum: a later version may add one.",
           "type": [
             "string",
             "null"
           ]
         },
         "end_reason": {
-          "description": "Why the boundary was refused; null when it wasn't. Absent before algorithm_version 3. Not an enum: a later version may add a reason, and co-core's SegmentAlignment lists today's.",
+          "description": "Why the boundary was refused; null when it wasn't. Absent before algorithm_version 3. Today's: blind (its content may lie in a step), too_short (the Segment holds too few windows), cut_short (a step leaves too few), outside (too few fit inside both recordings), no_run (no consecutive windows agree), minority (too few of the windows agree), spread (they agree, but vary too much). Not an enum: a later version may add one.",
           "type": [
             "string",
             "null"
