@@ -287,6 +287,13 @@ async def test_an_aes_encrypted_pdf_extracts_in_the_child() -> None:
     assert result.value.text.startswith(b"Meeting called to order")
 
 
+async def test_line_n_of_a_pdf_s_text_is_page_n_through_the_child(paged_pdf) -> None:
+    # The page contract (spec §3, #253) on the path production takes.
+    result = await _extract_pdf(paged_pdf.raw)
+    assert result.kind == "ok", result.detail
+    assert result.value.text.decode().split("\n") == paged_pdf.pages
+
+
 async def test_a_pdf_that_needs_a_password_comes_back_raised() -> None:
     # The control: the same PDF, the same cipher, but no password needed to open it.
     results = {}

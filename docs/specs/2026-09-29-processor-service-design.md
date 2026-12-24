@@ -328,6 +328,12 @@ on `co-processor`.
 - Notice to Watcher (CannObserv/watcher#394) and Archiver
   (CannObserv/archiver#714), not coordination: the contract didn't move.
 
+**Amended 2026-12-24 (line N of a PDF's text is page N, processor#253):**
+- What `extract` already did for a PDF is now a contract: `text.split("\n")` has one
+  entry per page, so a search result can cite `#page=N` (Section 3, step 4; the quick
+  reference). Tests hold it, in process and through the contained child (Section 7).
+- No behaviour changes, and `processor_version` does not move.
+
 ---
 
 ## Why a new service
@@ -512,6 +518,28 @@ Serial: one command at a time.
    processor#245); `bytes = canonical_text(result.chunks)`. The command's `media_type` is
    already resolved by the issuer (cannobserv#486 D1) — do not re-resolve or
    sniff.
+   **The page contract (added 2026-12-24, processor#253).** For an
+   `application/pdf` or `application/x-pdf` input under `full_page`, when the
+   output isn't `empty`, line N of the text is page N:
+   - **Reading it.** `text.split("\n")` has one entry per page, and entry N - 1 is
+     page N's text. Not `splitlines()`, which drops an empty last page.
+   - **N is the page's position in the file,** counted from 1, not the number
+     printed on it. `#page=N` in a URL means the same (RFC 8118, section 3).
+   - **An empty entry is a page with no text pypdf can read:** a blank page, or a
+     picture or scan of one.
+   - **Why it holds.** co-core's `PdfExtractor` gives one chunk per page, in order,
+     blank ones included, and turns every run of whitespace inside a page into one
+     space. `canonical_text` joins the chunks with `\n`.
+   - **If a co-core bump breaks it,** the tests in Section 7 fail. That is a contract
+     change, not a test to update: agree it with whoever cites pages before deploying.
+   - **Checked** on 40 public agendas, minutes, rules and reports, 1,085 pages,
+     against PDFium's reading of the same files: no exception (processor#253).
+   - **Not covered:** a PDF with no text on any page, which is `empty`; a
+     `raw_bytes` output, which is a digest; line breaks within a page, which are
+     gone; and every other type, whose lines aren't pages.
+   - **Nor a damaged PDF whose page list names a page that isn't in the file.**
+     pypdf skips the entry without an error, so each later page is one line early,
+     while a viewer still counts it. No real document checked does this.
    The media transforms (processor#197) run the same way, in the child:
    `audio_features(raw, media_type, spec)` and `align(reference, media_type,
    spec, target)` in `processors/align.py`.
@@ -1122,6 +1150,11 @@ TDD, red first.
     `application/csv` and an AES-encrypted copy of `minutes.pdf` give the text
     their plain counterparts give. The encrypted PDF also extracts through the
     contained child, and one that needs a password comes back `raised`.
+  - **The page contract (amended 2026-12-24, processor#253).** A PDF made in the
+    test, not a golden: pages of several lines, and blank pages first, between them
+    and last. Its text splits into exactly its pages, in process under both PDF
+    types and through the contained child. It fails if a page's own line break
+    leaks or a blank page is dropped, which no golden shows.
   - **The golden source (amended 2026-10-10, processor#47).** The v1 goldens
     were Watcher's: `_extract_and_fingerprint` at Watcher `a5d6f34`, on co-core
     0.19.7. watcher#350 deleted that code. `scripts/gen_parity_goldens.py` now
@@ -1272,6 +1305,10 @@ raises; a failure's `terminal` must agree with its reason. Idempotency keys:
 `occurred_at`, so this key does not merge them, and Watcher settles on the
 first terminal fact per `command_id`, Section 4). `info_source_id` is
 echoed, reporting only.
+
+**A PDF's pages (processor#253).** Under `full_page`, line N of a non-empty PDF's
+text is page N, counted from 1: `text.split("\n")[N - 1]`, never `splitlines()`. What
+that covers, and what it doesn't: Section 3, step 4.
 
 ## Open questions
 

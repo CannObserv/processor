@@ -11,6 +11,7 @@ Watcher's recorded fingerprints.
 import builtins
 import gzip
 import hashlib
+import io
 import json
 import socket
 from importlib.metadata import version
@@ -20,6 +21,7 @@ import pytest
 from co_core.pure.extract.canonical import CANONICAL_TEXT_MEDIA_TYPE
 from co_core.pure.extract.dispatch import EXTRACTOR_BY_ESSENCE
 from co_core.pure.extract.errors import UnsupportedExtractionError
+from pypdf import PdfReader
 
 from processor.processors import TRANSFORMS
 from processor.processors.extract import (
@@ -233,6 +235,20 @@ def test_an_alias_type_that_does_not_parse_is_a_value_error(media_type: str, bod
     with pytest.raises(ValueError) as raised:
         extract(body, media_type, {"extraction": {"algorithm": "full_page"}})
     assert not isinstance(raised.value, UnsupportedExtractionError)
+
+
+@pytest.mark.parametrize("media_type", ["application/pdf", "application/x-pdf"])
+def test_line_n_of_a_pdf_s_text_is_page_n(paged_pdf, media_type: str) -> None:
+    # The page contract (spec §3, #253): a reader cites #page=N from line N, so a page's
+    # own line breaks must go and a blank page must stay, wherever it is.
+    own = [page.extract_text() for page in PdfReader(io.BytesIO(paged_pdf.raw)).pages]
+    assert [text.count("\n") for text in own] == [0, 2, 0, 1, 0]  # breaks there to leak
+
+    outcome = extract(paged_pdf.raw, media_type, {"extraction": {"algorithm": "full_page"}})
+    text = outcome.text.decode()
+
+    assert text.split("\n") == paged_pdf.pages
+    assert text.splitlines() == paged_pdf.pages[:-1]  # why the contract says split("\n")
 
 
 def test_the_feed_golden_is_co_cores_own_pin() -> None:
