@@ -935,7 +935,12 @@ reclaim re-running (not re-publishing) the extraction.
     - **Offsets can move.** A short Segment's search now starts at the nearest
       piece's offset. Over the 12 production documents, cannobserv#906 found 26
       `measured` and 4 `inherited` offsets moved, by at most 0.108 ms, and 8 of
-      46 refused boundaries given one.
+      46 refused boundaries given one. Segment 112710 went from `inherited` to
+      `measured`, by at most 0.191 ms.
+    - **A new way to be wrong.** A short first or last Segment can now inherit
+      from its one neighbour, so it can take a wrong offset across a cut within
+      about 2 s of the recording's edge (25 of 1,080 boundaries on
+      cannobserv#906's hostile grid, 0 at version 2).
     - **Two counts change meaning.** `*_windows` leaves out windows that can't lie
       in both recordings, and `*_agreeing` is 0 when no cluster formed. Don't
       compare them across versions.
