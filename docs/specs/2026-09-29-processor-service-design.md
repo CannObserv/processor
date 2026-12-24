@@ -530,6 +530,8 @@ Serial: one command at a time.
    - **Why it holds.** co-core's `PdfExtractor` gives one chunk per page, in order,
      blank ones included, and turns every run of whitespace inside a page into one
      space. `canonical_text` joins the chunks with `\n`.
+   - **If a co-core bump breaks it,** the tests in Section 7 fail. That is a contract
+     change, not a test to update: agree it with whoever cites pages before deploying.
    - **Checked** on 40 public agendas, minutes, rules and reports, 1,085 pages,
      against PDFium's reading of the same files: no exception (processor#253).
    - **Not covered:** a PDF with no text on any page, which is `empty`; a
