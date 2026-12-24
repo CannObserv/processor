@@ -334,6 +334,23 @@ on `co-processor`.
   reference). Tests hold it, in process and through the contained child (Section 7).
 - No behaviour changes, and `processor_version` does not move.
 
+**Amended 2026-12-24 (co-core 0.60.0, `align` algorithm version 3, processor#239):**
+- The pin moves from 0.59.0 to **0.60.0** (D5, Sections 2, 5 and 7):
+  `processor_version` is `0.60.0+4`. No text golden moved, and neither
+  envelope did. `alignment.json` moved in `algorithm_version`,
+  `spec_fingerprint` and four new Segment fields only (Section 5).
+- `ALIGN_ALGORITHM_VERSION` is 3 (cannobserv#906): fewer boundaries are
+  refused at a recording's edges, and a refused one says why. As at version 2,
+  Processor moves first: from this deploy until Archiver adopts
+  (CannObserv/archiver#718), an `align` spec naming version 2 is refused, a
+  terminal `extraction_error` (Section 4).
+- **`docs/schemas/alignment/1.json` gains four optional fields** on a Segment:
+  `start_reason`, `end_reason`, `start_located` and `end_located`.
+  `schema_version` stays 1 (the owner's decision): the change only adds fields,
+  and stored version 2 documents, which lack them, still validate (Section 7).
+- Notice to Watcher (CannObserv/watcher#394) and Archiver
+  (CannObserv/archiver#718), not coordination: the contract didn't move.
+
 ---
 
 ## Why a new service
@@ -376,7 +393,7 @@ state and UI it should not have).
 | D2 | **Headless and stateless in v1**: no UI, no database. Idempotency is the write-if-absent store; correlation and dedupe are the issuer's (by `command_id`). |
 | D3 | **Own identities**: broker ACL user, GCS service account, bucket, tailnet tag. Observo's broker#62 `observo` user is stripped. |
 | D4 | **Own bucket** `gs://co-gcs-processor`, derived outputs only, so each reader's grant is a plain bucket-level `objectViewer`. *Amended 2026-11-15 (processor#130): was "Watcher's read grant"; Watcher's reader retired on watcher#420.* |
-| D5 | **co-core pinned exactly; Processor owns the pin** (0.59.0 today, processor#245). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
+| D5 | **co-core pinned exactly; Processor owns the pin** (0.60.0 today, processor#239). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
 | D6 | **Extraction runs in a killable child process** with a timeout and an address-space limit, never a thread. |
 | D7 | Broker `NOPERM` and `OOM` are **transient**; a reclaim **re-runs** the extraction (no dedupe key). |
 | D8 | **v1 scope is #629's requirements only.** |
@@ -419,7 +436,7 @@ processor-version pin on the command; no job API — the bus is the interface.
 | Thing | Value |
 |---|---|
 | Repo | `CannObserv/processor` — Python 3.12, uv, hatchling src layout |
-| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.59.0` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
+| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.60.0` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
 | CI | the index's token minted through WIF as `co-pypi-reader` (org var `GCP_WIF_PROVIDER`), as in the other cohort repos (amended 2026-11-06, #121) |
 | VM | exe.dev `co-processor`, 8 GB, default `exeuntu` image, tag `processor` |
 | Service | systemd unit `processor`: `MemoryMax` below VM RAM, `Restart=on-failure`, `OOMPolicy=continue` (Section 4). Runs as its own user `processor` (no sudo, not in `docker`, no home), from a read-only release at `/srv/processor/live` that `scripts/deploy.sh` builds from a commit on `origin/main` (amended 2026-10-06, #2: the cohort's release standard, broker#22 / status#9) |
@@ -549,7 +566,10 @@ Serial: one command at a time.
      for an algorithm that didn't run.
    - **The co-core call.** Then it calls `co_core.pure.align`.
    - **The document.** `align` writes it as canonical JSON: sorted keys, no
-     whitespace, UTF-8, every field.
+     whitespace, UTF-8, every field. From algorithm version 3 a refused boundary
+     carries its reason. The schema leaves the four fields that version added
+     optional, since stored documents never change, and the reason is any
+     string: a later version may add one (processor#239).
    - **Ignored.** `media_type` is ignored, because nothing dispatches on it.
    - **The fact's fingerprint.** The fact's `spec_fingerprint` hashes the
      command's spec as sent, which is the contract. The document's hashes the
@@ -894,7 +914,8 @@ reclaim re-running (not re-publishing) the extraction.
     version. `to_spec()` names it, which is why the issuer sends it whole. A
     spec that omits it is accepted, as co-core's model accepts it; refusing it
     would be a contract change, raised on CannObserv/archiver#662.
-- **co-core `==0.59.0`** since processor#245 (2026-12-23). Before it, `==0.58.0`
+- **co-core `==0.60.0`** since processor#239 (2026-12-24). Before it, `==0.59.0`
+  since processor#245 (2026-12-23), `==0.58.0`
   since processor#246 (2026-12-23), `==0.55.0`
   since processor#233 (2026-12-22), `==0.54.13`
   since processor#224 (2026-12-20), `==0.54.10`
@@ -907,6 +928,31 @@ reclaim re-running (not re-publishing) the extraction.
   from the first shadow command. Since D5's 2026-10-10 amendment, Watcher's lock
   no longer constrains this pin. Processor needs `GcsBlobStore` (0.19.3+), the
   `content.process` types (0.19.4) and `store_reporting` (0.41.0).
+  - **Across 0.59.0 → 0.60.0,** code moves in `pure/align/` only: `alignment.py`,
+    `models.py` and `spec.py` (the import-closure diff, processor#202).
+    `ALIGN_ALGORITHM_VERSION` is 3 (cannobserv#906); `FEATURES_ALGORITHM_VERSION`
+    stays 1.
+    - **Offsets can move.** A short Segment's search now starts at the nearest
+      piece's offset. Over the 12 production documents, cannobserv#906 found 26
+      `measured` and 4 `inherited` offsets moved, by at most 0.108 ms, and 8 of
+      46 refused boundaries given one. Segment 112710 went from `inherited` to
+      `measured`, by at most 0.191 ms.
+    - **A new way to be wrong.** A short first or last Segment can now inherit
+      from its one neighbour, so it can take a wrong offset across a cut within
+      about 2 s of the recording's edge (25 of 1,080 boundaries on
+      cannobserv#906's hostile grid, 0 at version 2).
+    - **Two counts change meaning.** `*_windows` leaves out windows past the
+      reference's end, and those outside the target where a trusted offset places
+      them there, and `*_agreeing` is 0 when no cluster formed. Don't
+      compare them across versions.
+    - **The goldens show little of it.** Their four Segments are measured and none
+      is short, so `alignment.json` moved in `algorithm_version`,
+      `spec_fingerprint` and the four new fields only. No text golden and neither
+      envelope moved, and the real corpus held.
+    - Archiver's version-2 specs are refused until it adopts
+      (CannObserv/archiver#718). Notice, not coordination: no model on the bus and
+      no `canonical_text` moved. The lock moves the three co-core packages only,
+      and the generation stays 4.
   - **Across 0.58.0 → 0.59.0,** code moves under `pure/extract/` only (the
     import-closure diff, processor#202). `models/changes.py` and `canonical.py`
     move in docstrings.
@@ -1192,7 +1238,14 @@ TDD, red first.
     the reference envelope equals co-core's own golden byte for byte.
   - **The schema.** The documents validate against
     `docs/schemas/alignment/1.json`, and co-core's reading model mirrors it
-    field for field.
+    field for field. Exactly four fields are optional, those version 3 added.
+  - **The version 2 document.** `alignment.v2.json` is the version 2 golden,
+    kept verbatim and never regenerated. It has a stored document's fields and
+    values, though indented: it still validates, and co-core's model still reads
+    it (processor#239).
+  - **Refused boundaries.** No golden Segment is refused, so the tests cut or
+    shorten the target's envelope to get `cut_short`, `blind` and `outside` from
+    `align` itself.
   - **The handler.** It has one test per new failure row.
   - **The contained child.** It reproduces both transforms byte for byte.
   - **The smoke run.** `scripts/smoke_align.py` runs two `audio_features` and
@@ -1201,7 +1254,7 @@ TDD, red first.
     compared with `co_core.pure.align` in-process. Its first run, on a real
     pair, is on processor#197.
 - **Pin test.** The lock's co-core equals the expected exact version and
-  `processor_version(LOCAL_GENERATION) == "0.59.0+4"` — a bump is a deliberate,
+  `processor_version(LOCAL_GENERATION) == "0.60.0+4"` — a bump is a deliberate,
   test-failing act. So is moving the extraction stack (Section 5, processor#71,
   processor#112, processor#138, processor#140).
 - **Shells — one test per Section 4 row.** Input/output stores: a local co-core
@@ -1275,7 +1328,7 @@ writing-plans for v1 there. Implementation happens on `co-processor`.
 
 ---
 
-## Contract quick reference (co-core 0.19.4–0.59.0, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, the media transforms' additions, in 0.54.10, `attempts_exhausted` with the failure fact's `processor_version`, in 0.54.13, and `extractor_for_config`, in 0.59.0)
+## Contract quick reference (co-core 0.19.4–0.60.0, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, the media transforms' additions, in 0.54.10, `attempts_exhausted` with the failure fact's `processor_version`, in 0.54.13, `extractor_for_config`, in 0.59.0, and the alignment document's reasons, in 0.60.0)
 
 | Need | Name | Module |
 |---|---|---|
@@ -1292,7 +1345,7 @@ writing-plans for v1 there. Implementation happens on `co-processor`.
 | Stores | `BlobStore` (`open`, `store_reporting` → `Stored(uri, created)` since 0.41.0, `exists`, `uri_for`); `GcsBlobStore` | `co_core.pure.util.blobstore`; `co_core_sync.drivers.blobstore.gcs` |
 | Bus client | `AsyncBusConsumer`, producer | `co-core-aio[bus]` |
 | Extra inputs, processors (0.54.10) | `ProcessInput` (`uri`, `digest`), `ContentProcessCommand.extra_inputs`, `ProcessorName` | `co_core.pure.models.changes` |
-| Media transforms (0.54.10) | `audio_features`; `align`; `FeaturesSpec`, `AlignSpec`, `FEATURES_ALGORITHM_VERSION`, `ALIGN_ALGORITHM_VERSION` (2 since 0.55.0); `AlignmentDocument`; `AUDIO_ENVELOPE_MEDIA_TYPE`, `ALIGNMENT_MEDIA_TYPE`, `ANALYSIS_AUDIO_MEDIA_TYPE`; `AlignError` and its subclasses (all `ValueError`) | `co_core.pure.align.features`; `co_core.pure.align.alignment`; `co_core.pure.align` (needs the `align` extra for the first two) |
+| Media transforms (0.54.10) | `audio_features`; `align`; `FeaturesSpec`, `AlignSpec`, `FEATURES_ALGORITHM_VERSION`, `ALIGN_ALGORITHM_VERSION` (3 since 0.60.0); `AlignmentDocument`; `AUDIO_ENVELOPE_MEDIA_TYPE`, `ALIGNMENT_MEDIA_TYPE`, `ANALYSIS_AUDIO_MEDIA_TYPE`; `AlignError` and its subclasses (all `ValueError`) | `co_core.pure.align.features`; `co_core.pure.align.alignment`; `co_core.pure.align` (needs the `align` extra for the first two) |
 
 Field rules the Emit classes enforce: `output_digest` is `sha256:<hex>`
 (`canonical_text_fingerprint`), `input_digest` is bare hex; `empty ⇔

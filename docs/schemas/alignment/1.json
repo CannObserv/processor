@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/CannObserv/processor/blob/main/docs/schemas/alignment/1.json",
   "title": "Alignment document, schema_version 1",
-  "description": "Processor's align output (application/vnd.cannobserv.alignment+json), owned by CannObserv/processor (#197). Its reading model is co-core's co_core.pure.align.models.AlignmentDocument, a mirror. Times are seconds rounded to the microsecond; an offset is target time minus reference time; an uncertainty is a measured MAD. Stored as canonical JSON: sorted keys, no whitespace, UTF-8.",
+  "description": "Processor's align output (application/vnd.cannobserv.alignment+json), owned by CannObserv/processor (#197). Its reading model is co-core's co_core.pure.align.models.AlignmentDocument, a mirror. Times are seconds rounded to the microsecond; an offset is target time minus reference time; an uncertainty is a measured MAD. Stored as canonical JSON: sorted keys, no whitespace, UTF-8. A Segment's four optional fields came with algorithm_version 3 (#239): a document from before it lacks them, one from it on always has them.",
   "properties": {
     "schema_version": {
       "const": 1
@@ -177,16 +177,48 @@
           ]
         },
         "start_windows": {
+          "description": "The windows this boundary was judged on. From algorithm_version 3, those past the reference's end are left out, and those outside the target where a trusted offset places them there.",
           "type": "integer"
         },
         "start_agreeing": {
+          "description": "How many of them are in the boundary's cluster. When none formed: 0 from algorithm_version 3, and before it the length of the run the scan ended on.",
           "type": "integer"
         },
         "end_windows": {
+          "description": "The windows this boundary was judged on. From algorithm_version 3, those past the reference's end are left out, and those outside the target where a trusted offset places them there.",
           "type": "integer"
         },
         "end_agreeing": {
+          "description": "How many of them are in the boundary's cluster. When none formed: 0 from algorithm_version 3, and before it the length of the run the scan ended on.",
           "type": "integer"
+        },
+        "start_located": {
+          "description": "How many of the boundary's windows were located, agreeing or not. Absent before algorithm_version 3.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "end_located": {
+          "description": "How many of the boundary's windows were located, agreeing or not. Absent before algorithm_version 3.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start_reason": {
+          "description": "Why the boundary was refused; null when it wasn't. Absent before algorithm_version 3. Today's: blind (its content may lie in a step), too_short (the Segment holds too few windows), cut_short (a step leaves too few), outside (too few fit inside both recordings), no_run (no consecutive windows agree), minority (too few of the windows agree), spread (they agree, but vary too much). Not an enum: a later version may add one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_reason": {
+          "description": "Why the boundary was refused; null when it wasn't. Absent before algorithm_version 3. Today's: blind (its content may lie in a step), too_short (the Segment holds too few windows), cut_short (a step leaves too few), outside (too few fit inside both recordings), no_run (no consecutive windows agree), minority (too few of the windows agree), spread (they agree, but vary too much). Not an enum: a later version may add one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "start_peak_ratio": {
           "type": [

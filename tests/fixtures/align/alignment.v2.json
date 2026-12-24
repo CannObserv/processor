@@ -1,0 +1,100 @@
+{
+  "algorithm_version": 2,
+  "pieces": [
+    {
+      "dispersion": 5.5e-05,
+      "offset": 1.2e-05,
+      "ref_end": 240.0,
+      "ref_start": 0.0,
+      "slope_ppm": -0.186,
+      "windows": 93
+    }
+  ],
+  "reference_audio_digest": "1e533b2db8ad6ba2c1a5dd6fb590ce118ddcf573455f6a922d2d4316e737a6f9",
+  "reference_digest": "e4831b6450c8765702e414e90a8f7e1c34a7bf2abf24b55b73d2acc5eeda70e1",
+  "reference_duration": 240.0,
+  "schema_version": 1,
+  "segments": [
+    {
+      "end_agreeing": 12,
+      "end_offset": 4.1e-05,
+      "end_peak_ratio": 6.880738,
+      "end_status": "measured",
+      "end_uncertainty": 4.2e-05,
+      "end_windows": 12,
+      "key": "s1",
+      "start_agreeing": 12,
+      "start_offset": 3.1e-05,
+      "start_peak_ratio": 6.997238,
+      "start_status": "measured",
+      "start_uncertainty": 5.3e-05,
+      "start_windows": 12,
+      "status": "measured",
+      "window_ms": 10000
+    },
+    {
+      "end_agreeing": 12,
+      "end_offset": 1e-06,
+      "end_peak_ratio": 6.352944,
+      "end_status": "measured",
+      "end_uncertainty": 3.9e-05,
+      "end_windows": 12,
+      "key": "s2",
+      "start_agreeing": 12,
+      "start_offset": 4e-05,
+      "start_peak_ratio": 6.757188,
+      "start_status": "measured",
+      "start_uncertainty": 5.5e-05,
+      "start_windows": 12,
+      "status": "measured",
+      "window_ms": 10000
+    },
+    {
+      "end_agreeing": 12,
+      "end_offset": 4.6e-05,
+      "end_peak_ratio": 6.505835,
+      "end_status": "measured",
+      "end_uncertainty": 3.7e-05,
+      "end_windows": 12,
+      "key": "s3",
+      "start_agreeing": 12,
+      "start_offset": 5e-05,
+      "start_peak_ratio": 6.904807,
+      "start_status": "measured",
+      "start_uncertainty": 5.2e-05,
+      "start_windows": 12,
+      "status": "measured",
+      "window_ms": 10000
+    },
+    {
+      "end_agreeing": 12,
+      "end_offset": -1.1e-05,
+      "end_peak_ratio": 6.870583,
+      "end_status": "measured",
+      "end_uncertainty": 3.3e-05,
+      "end_windows": 12,
+      "key": "s4",
+      "start_agreeing": 12,
+      "start_offset": 1e-05,
+      "start_peak_ratio": 6.87365,
+      "start_status": "measured",
+      "start_uncertainty": 3.4e-05,
+      "start_windows": 12,
+      "status": "measured",
+      "window_ms": 10000
+    }
+  ],
+  "spec_fingerprint": "spec1:sha256:81af64860163532836105d7e4d633cd887aab0e262cd2de0b7f9a0397ce7abae",
+  "steps": [],
+  "target_audio_digest": "d2f2bb57f31280ef4227a0e56e78d1b5de3e02b44661bde4329b280d72f7c947",
+  "target_coverage": {
+    "ref_end": 240.0,
+    "ref_start": 0.0,
+    "target_end": 239.99999,
+    "target_start": 3.5e-05
+  },
+  "target_digest": "6947198ef49bf369d71c3364af4871a1dd614b739c169c0e206d9b41624fd477",
+  "target_duration": 240.001438,
+  "windows": 93,
+  "windows_located": 93
+}

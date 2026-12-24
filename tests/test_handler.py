@@ -777,14 +777,22 @@ async def test_an_extra_input_whose_bytes_hash_differently(h: Harness) -> None:
 
 
 async def test_a_spec_the_transform_refuses_is_a_terminal_extraction_error(h: Harness) -> None:
-    for message in (
-        h.features_message(source_spec={"algorithm_version": 2}),
-        h.align_message(source_spec=ALIGN_SPEC | {"window_ms": 1.5}),
+    for message, detail in (
+        (
+            h.features_message(source_spec={"algorithm_version": 2}),
+            "FeaturesSpec algorithm_version 2",
+        ),
+        (h.align_message(source_spec=ALIGN_SPEC | {"window_ms": 1.5}), "not a valid AlignSpec"),
+        # What Archiver sends until it adopts co-core 0.60.0 (#239, archiver#718).
+        (
+            h.align_message(source_spec=ALIGN_SPEC | {"algorithm_version": 2}),
+            "asks AlignSpec algorithm_version 2; this processor runs",
+        ),
     ):
         h.publisher.effects.clear()
         assert (await h.run(message)).action == "ack"
         failure = h.only_failure()
-        assert failure.reason == "extraction_error" and "Spec" in failure.detail
+        assert failure.reason == "extraction_error" and detail in failure.detail
 
 
 async def test_bytes_that_are_not_an_analysis_copy_are_a_terminal_extraction_error(
