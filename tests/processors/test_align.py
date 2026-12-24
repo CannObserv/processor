@@ -47,8 +47,9 @@ SPEC = GOLDENS["spec"]
 ON_HOST = socket.gethostname() == GOLDENS["host"]
 # co-core's own tolerance for its features golden (tests/co_core/pure/align/test_features.py).
 ENVELOPE_ATOL = 2e-4
-# The golden as version 2 wrote it (co-core 0.59.0), verbatim: what the output bucket
-# holds from before #239, forever. Never regenerated; the generator doesn't know it.
+# The version 2 golden (co-core 0.59.0), verbatim: the fields and values of a document
+# stored before #239, which the bucket keeps forever as canonical JSON, not indented.
+# Never regenerated; the generator doesn't know it.
 V2_DOCUMENT = (FIXTURES / "alignment.v2.json").read_bytes()
 V2_SHA256 = "d45b50ec672875bc0a7515b5daa297dceddae9e06a43c555c5ab2cae6e12098f"
 # What version 3 added to each Segment (cannobserv#906), absent from older documents.

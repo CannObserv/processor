@@ -1239,9 +1239,10 @@ TDD, red first.
   - **The schema.** The documents validate against
     `docs/schemas/alignment/1.json`, and co-core's reading model mirrors it
     field for field. Exactly four fields are optional, those version 3 added.
-  - **The version 2 document.** `alignment.v2.json` is the golden as version 2
-    wrote it, kept verbatim and never regenerated: it still validates, and
-    co-core's model still reads it (processor#239).
+  - **The version 2 document.** `alignment.v2.json` is the version 2 golden,
+    kept verbatim and never regenerated. It has a stored document's fields and
+    values, though indented: it still validates, and co-core's model still reads
+    it (processor#239).
   - **Refused boundaries.** No golden Segment is refused, so the tests cut or
     shorten the target's envelope to get `cut_short`, `blind` and `outside` from
     `align` itself.
