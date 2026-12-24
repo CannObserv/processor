@@ -181,7 +181,7 @@
           "type": "integer"
         },
         "start_agreeing": {
-          "description": "How many of them are in the boundary's cluster. From algorithm_version 3, 0 when none formed; before it, the length of the last run tried.",
+          "description": "How many of them are in the boundary's cluster. When none formed: 0 from algorithm_version 3, and before it the length of the run the scan ended on.",
           "type": "integer"
         },
         "end_windows": {
@@ -189,7 +189,7 @@
           "type": "integer"
         },
         "end_agreeing": {
-          "description": "How many of them are in the boundary's cluster. From algorithm_version 3, 0 when none formed; before it, the length of the last run tried.",
+          "description": "How many of them are in the boundary's cluster. When none formed: 0 from algorithm_version 3, and before it the length of the run the scan ended on.",
           "type": "integer"
         },
         "start_located": {
