@@ -1,12 +1,17 @@
-"""Suite-wide: say which child containment this run exercises (#2); local HTTP stubs (#35, #39)."""
+"""Suite-wide: say which child containment this run exercises (#2); local HTTP stubs (#35, #39);
+a PDF of many lines and blank pages (#253)."""
 
+import io
 import json
 import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import NamedTuple
 
 import pytest
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from processor._contain import REQUIRED_ABI, landlock_abi, strongest_available
 
@@ -116,3 +121,45 @@ def hung_status():
     server.listen()
     yield f"http://127.0.0.1:{server.getsockname()[1]}"
     server.close()
+
+
+class PagedPdf(NamedTuple):
+    """A PDF, and the text each of its pages should give."""
+
+    raw: bytes
+    pages: list[str]
+
+
+@pytest.fixture
+def paged_pdf() -> PagedPdf:
+    """Five pages: two of several lines, with a blank one first, between them and last (#253).
+
+    ``minutes.pdf`` can't show a page's own line breaks leaking: it has one line a page.
+    """
+    pages = [
+        [],
+        ["Health Committee", "HB 1234, public hearing", "SB 5678, executive session"],
+        [],
+        ["Testimony", "Adjourned at 10:15 AM."],
+        [],
+    ]
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    resources = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
+    writer = PdfWriter()
+    for lines in pages:
+        page = writer.add_blank_page(width=612, height=792)
+        if lines:
+            content = DecodedStreamObject()
+            shown = " T* ".join(f"({line}) Tj" for line in lines)
+            content.set_data(f"BT /F1 12 Tf 14 TL 72 720 Td {shown} ET".encode())
+            page[NameObject("/Contents")] = writer._add_object(content)
+            page[NameObject("/Resources")] = resources
+    body = io.BytesIO()
+    writer.write(body)
+    return PagedPdf(body.getvalue(), [" ".join(lines) for lines in pages])
