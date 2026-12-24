@@ -4,6 +4,7 @@ Each test runs real pytest sessions on a copy of ``tests/conftest.py``: what it 
 whole session's state, which a test inside that session can't leave broken to look at.
 """
 
+import importlib.util
 import os
 import shutil
 import signal
@@ -18,6 +19,9 @@ from pathlib import Path
 import pytest
 
 CONFTEST = Path(__file__).with_name("conftest.py")
+_spec = importlib.util.spec_from_file_location("conftest_under_test", CONFTEST)
+conftest = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(conftest)
 
 
 @pytest.fixture
@@ -137,3 +141,32 @@ def test_a_killed_session_leaves_no_server_behind(session, scratch_bus, tmp_path
         _wait(lambda: not _listening(port), "the killed session's server gone")
     else:
         assert _listening(port), "CI's service container is not a session's to stop"
+
+
+def test_a_port_lost_to_another_process_is_tried_again(tmp_path, monkeypatch, hung_status) -> None:
+    # Between the probe and the server's bind, anything can take the port: here a
+    # listener that never answers, then a free port. The "server" is a stub: CI has none.
+    taken = int(hung_status.rpartition(":")[2])
+    assert conftest._server_pid(taken) is None
+
+    tries: list[int] = []
+    real_popen = subprocess.Popen
+
+    def popen(command, **kwargs) -> subprocess.Popen:
+        tries.append(int(command[command.index("--port") + 1]))
+        code = "raise SystemExit(1)" if len(tries) == 1 else "import time; time.sleep(60)"
+        started.append(real_popen([sys.executable, "-c", code], **kwargs))
+        return started[-1]
+
+    started: list[subprocess.Popen] = []
+    monkeypatch.setattr(conftest.subprocess, "Popen", popen)
+    # The first port is somebody else's server; the second is ours.
+    monkeypatch.setattr(
+        conftest, "_server_pid", lambda port: 1 if port == tries[0] else started[-1].pid
+    )
+    proc, port = conftest._start_valkey(tmp_path)
+    try:
+        assert len(tries) == 2 and port == tries[1] and proc is started[1]
+    finally:
+        proc.kill()
+        proc.wait()
