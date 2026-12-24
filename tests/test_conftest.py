@@ -50,9 +50,12 @@ def session(tmp_path: Path):
         proc.communicate()
 
 
-def _wait(ready: Callable[[], bool], what: str) -> None:
+def _wait(ready: Callable[[], bool], what: str, *sessions: subprocess.Popen) -> None:
+    """Until ``ready()``; fails at once, with its output, if one of ``sessions`` exits."""
     deadline = time.monotonic() + 30
     while not ready():
+        for proc in sessions:
+            assert proc.poll() is None, f"a session exited before {what}:\n{proc.stdout.read()}"
         assert time.monotonic() < deadline, f"not within 30 s: {what}"
         time.sleep(0.05)
 
@@ -113,7 +116,11 @@ HOLDS_ITS_SERVER = """
 def test_two_sessions_at_once_never_share_a_server(session, scratch_bus, tmp_path) -> None:
     """In CI both take the service container: one runner runs one suite."""
     procs = {name: session(name, HOLDS_ITS_SERVER) for name in ("a", "b")}
-    _wait(lambda: all((tmp_path / n / "port").exists() for n in procs), "both servers up")
+    _wait(
+        lambda: all((tmp_path / n / "port").exists() for n in procs),
+        "both servers up",
+        *procs.values(),
+    )
     ports = [int((tmp_path / n / "port").read_text()) for n in procs]
     assert all(_listening(port) for port in ports)
     for name in procs:
@@ -133,7 +140,7 @@ def test_two_sessions_at_once_never_share_a_server(session, scratch_bus, tmp_pat
 @pytest.mark.integration
 def test_a_killed_session_leaves_no_server_behind(session, scratch_bus, tmp_path) -> None:
     proc = session("killed", HOLDS_ITS_SERVER)
-    _wait((tmp_path / "killed" / "port").exists, "the server up")
+    _wait((tmp_path / "killed" / "port").exists, "the server up", proc)
     port = int((tmp_path / "killed" / "port").read_text())
     os.kill(proc.pid, signal.SIGKILL)
     proc.wait()
