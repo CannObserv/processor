@@ -74,6 +74,8 @@ bash scripts/co-pypi.sh uv sync
 
 After the first `uv sync` in a fresh checkout, `uv sync --reinstall-package processor` if `import processor` fails.
 
+Suites in two worktrees can run at once (#252): each starts its own `valkey-server` (`scratch_bus` in `tests/conftest.py`), and pytest's header says so. In CI the suite uses the service container on `localhost:6379`. A branch cut before #252 still flushes `localhost:6379`, so don't run its suite during a smoke run or a deploy.
+
 Destroying one needs `--force` once its submodules are initialised (git refuses otherwise); check `git status` is clean first.
 
 ## Shipping: `shipping-work`
