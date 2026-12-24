@@ -1,5 +1,8 @@
-"""Suite-wide: say which child containment this run exercises (#2); local HTTP stubs (#35, #39);
-a PDF of many lines and blank pages (#253)."""
+"""Suite-wide helpers.
+
+Says which child containment this run exercises (#2); local HTTP stubs (#35, #39); a PDF
+of many lines and blank pages (#253).
+"""
 
 import io
 import json
