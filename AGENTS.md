@@ -34,7 +34,7 @@ Python 3.12, uv, hatchling src layout, pytest, ruff.
 |---|---|
 | VM | exe.dev `co-processor` (8 GB, 2 vCPU), tag `processor` |
 | Broker | `broker:6379`, by MagicDNS name, never by address. Tailscale runs `--accept-dns=true`, with an OOM drop-in for tailscaled: [docs/NETWORK.md](docs/NETWORK.md#tailscale-dns) |
-| Scratch bus | `valkey-server` on `localhost:6379` — tests and smoke runs only |
+| Scratch bus | `valkey-server` on `localhost:6379`: smoke runs only; a test session here starts its own (#252) |
 | Input | `gs://co-gcs-blobs`, `gs://co-gcs-replicator` (Replicator's), the output; read-only |
 | Output | `gs://co-gcs-processor/blobs/<sha256>.bin`, write-if-absent, **never deleted** |
 | Service | systemd unit `processor` ([deploy/processor.service](deploy/processor.service)), as user `processor` (no sudo, not in `docker`, no home), from `/srv/processor/live` → `releases/<build>`, a read-only release `scripts/deploy.sh` builds from a commit on `origin/main` (#2). **Never from a checkout**. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
@@ -46,7 +46,7 @@ Python 3.12, uv, hatchling src layout, pytest, ruff.
 
 ## Hard Rules
 
-**Tests never touch the real broker or real buckets.** Use the scratch Redis, co-core's `LocalBlobStore`, and fakes. Since #8 `broker` resolves on this VM, so a test that connects names `localhost` (or `broker.invalid` for name-resolution cases), never `broker`. `processor` cannot and must not `XADD content.process` on the broker.
+**Tests never touch the real broker or real buckets.** Use the `scratch_bus` fixture, co-core's `LocalBlobStore`, and fakes. Since #8 `broker` resolves on this VM, so a test that connects names `localhost` (or `broker.invalid` for name-resolution cases), never `broker`. `processor` cannot and must not `XADD content.process` on the broker.
 
 **The bus.** Group `processor.process` on `content.process`, created with `ensure_group` from `$`. **Hard ordering:** the group must exist before Watcher (watcher#325) issues its first command — a group created later skips earlier entries. Publishes `content.derived`; dead-letters to `content.process.dlq` and drains it.
 
@@ -77,7 +77,7 @@ Never edit sibling repos (`cannobserv`, `broker`, `watcher`, `replicator`, `arch
 ```bash
 bash scripts/co-pypi.sh uv sync          # install deps (co-core from the co-pypi index)
 uv run pytest                            # tests
-uv run pytest -m integration             # bus tests against the scratch valkey-server
+uv run pytest -m integration             # bus tests
 uv run ruff check . && uv run ruff format --check .
 bash scripts/shellcheck.sh               # our shell scripts, as CI's lint step
 scripts/deploy.sh [<build>]              # ship: CI green, then build a release from origin/main, switch, verify (as exedev)

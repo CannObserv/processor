@@ -66,7 +66,7 @@ A merge that changes nothing under `src/`, `deploy/`, `scripts/deploy.sh`, `pypr
 4. **Verify,** within `PROCESSOR_DEPLOY_VERIFY_SECONDS` (300):
    - the new `MainPID` logs `starting` with this build and `child_containment: required`, then `consuming`;
    - then the **smoke run** passes on this build under `required`. It runs `scripts/smoke_scratch_bus.py` through `systemd-run` with the unit's user, env file, credentials (and their `SetCredential=` fallbacks, #39 CR 1) and sandboxing:
-     - **Bus:** the scratch Redis (db 14), never the broker.
+     - **Bus:** the scratch Redis (db 14), never the broker. A test suite can run meanwhile, since it starts its own server (#252). Another smoke run can't: this one refuses a database that already holds its streams.
      - **Command:** one real command through the real consumer loop and the contained child.
      - **Input:** from the committed real corpus.
      - **Output:** the production bucket, write-if-absent, so a repeat run writes nothing new.

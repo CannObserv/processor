@@ -1237,7 +1237,8 @@ TDD, red first.
   (`tests/test_consumer.py`). `processor run` checking in end to end, and
   starting with liveness off on a missing key, is in `tests/test_main.py`. The
   smoke run's credential fallback is in `tests/test_deploy.py`.
-- **Integration.** A scratch Redis on `co-processor` with the real stream names;
+- **Integration.** A scratch Valkey with the real stream names, private to each
+  test session on `co-processor` (amended 2026-12-24, #252);
   a test issuer `XADD`s real commands; assert facts, stored bytes, and `XINFO
   GROUPS` lag, against a scratch GCS prefix or the local store.
 - **Production acceptance** was Watcher's shadow mismatch count: 87 of 87

@@ -4,7 +4,6 @@ import pytest
 from co_core.pure.adapters.bus.dead_letter import dead_letter_fields
 from co_core.pure.adapters.bus.streams import CONTENT_PROCESS, dlq_name
 from redis.asyncio import Redis
-from redis.exceptions import ConnectionError as RedisConnectionError
 
 from processor import dlq
 
@@ -14,12 +13,8 @@ DLQ = dlq_name(CONTENT_PROCESS)
 
 
 @pytest.fixture
-async def client():
-    client = Redis.from_url("redis://localhost:6379/15")  # bytes, as the service's client
-    try:
-        await client.ping()
-    except RedisConnectionError:
-        pytest.skip("the scratch valkey-server is not running on localhost:6379")
+async def client(scratch_bus):
+    client = Redis.from_url(scratch_bus.url(15))  # bytes, as the service's client
     await client.flushdb()
     yield client
     await client.flushdb()

@@ -68,12 +68,8 @@ T0 = datetime(2026, 9, 30, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-async def admin():
-    client = Redis.from_url(f"redis://localhost:6379/{DB}")
-    try:
-        await client.ping()
-    except RedisConnectionError:
-        pytest.skip("the scratch valkey-server is not running on localhost:6379")
+async def admin(scratch_bus):
+    client = Redis.from_url(scratch_bus.url(DB))
     await client.flushdb()
     await client.execute_command("ACL", "LOG", "RESET")
     yield client
@@ -81,9 +77,9 @@ async def admin():
     await client.aclose()
 
 
-async def _setuser(admin: Redis, user: str, grants: list[str]) -> Redis:
+async def _setuser(admin: Redis, scratch_bus, user: str, grants: list[str]) -> Redis:
     await admin.execute_command("ACL", "SETUSER", user, "reset", "on", f">{PASSWORD}", *grants)
-    return redis_client(f"redis://{user}:{PASSWORD}@localhost:6379/{DB}", read_block_ms=100)
+    return redis_client(scratch_bus.url(DB, auth=f"{user}:{PASSWORD}"), read_block_ms=100)
 
 
 async def _denials(admin: Redis, user: str) -> list:
@@ -98,8 +94,8 @@ def _entry(raw) -> dict:
 
 
 @pytest.fixture
-async def bus(admin: Redis):
-    client = await _setuser(admin, USER, GRANTS)
+async def bus(admin: Redis, scratch_bus):
+    client = await _setuser(admin, scratch_bus, USER, GRANTS)
     yield client
     await client.aclose()
     denials = await _denials(admin, USER)
@@ -340,7 +336,7 @@ async def test_run_stops_promptly(bus, stores) -> None:
 
 
 async def test_a_broker_name_that_does_not_resolve_yet_is_retried(
-    admin, bus, stores, monkeypatch, caplog
+    admin, bus, scratch_bus, stores, monkeypatch, caplog
 ) -> None:
     # The bus URL names `broker` (#8). At boot MagicDNS answers about 2 s after
     # tailscaled starts (replicator#88), so the first lookups can fail: the loop
@@ -363,7 +359,8 @@ async def test_a_broker_name_that_does_not_resolve_yet_is_retried(
     monkeypatch.setattr(consumer_module, "_BACKOFF_START_S", 0.01)
     caplog.set_level(logging.INFO, logger="processor.consumer")
     # `bus` holds the ACL user and its denial check; this client reaches it by name.
-    client = redis_client(f"redis://{USER}:{PASSWORD}@{host}:6379/{DB}", read_block_ms=100)
+    url = scratch_bus.url(DB, auth=f"{USER}:{PASSWORD}", host=host)
+    client = redis_client(url, read_block_ms=100)
     consumer = make_consumer(client, stores)
     stop = asyncio.Event()
     task = asyncio.create_task(consumer.run(stop))
@@ -820,10 +817,10 @@ async def test_an_escape_logs_its_command(admin, bus, stores, monkeypatch, caplo
     assert outcomes[-1].failure_fact == "published"  # Watcher was told (#17)
 
 
-async def test_noperm_leaves_the_entry_pending(admin, stores) -> None:
+async def test_noperm_leaves_the_entry_pending(admin, scratch_bus, stores) -> None:
     narrow = [g for g in GRANTS if not g.startswith("(+xadd")]
     narrow.append("(+xadd ~content.process.dlq)")  # can dead-letter, cannot publish facts
-    client = await _setuser(admin, "processor-narrow", narrow)
+    client = await _setuser(admin, scratch_bus, "processor-narrow", narrow)
     try:
         consumer = make_consumer(client, stores)
         await consumer.start()
