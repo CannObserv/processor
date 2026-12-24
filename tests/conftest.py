@@ -22,7 +22,9 @@ import pytest
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from redis import Redis
+from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
+from redis.retry import Retry
 
 from processor._contain import REQUIRED_ABI, landlock_abi, strongest_available
 
@@ -84,7 +86,8 @@ class ScratchBus(NamedTuple):
 
 def _server_pid(port: int) -> int | None:
     """The pid of the server answering on ``port``; None for no answer, or not a server's."""
-    with Redis(port=port, socket_timeout=1) as client:
+    # No retry of the client's own: _start_valkey polls.
+    with Redis(port=port, socket_timeout=1, retry=Retry(NoBackoff(), 0)) as client:
         try:
             return client.info("server")["process_id"]
         except RedisError:
