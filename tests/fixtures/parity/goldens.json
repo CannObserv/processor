@@ -1,5 +1,5 @@
 {
-  "co_core": "0.60.0",
+  "co_core": "0.60.1",
   "generated_by": "scripts/gen_parity_goldens.py (co-core's pure extract API, direct; #47)",
   "goldens": {
     "csv": {
@@ -98,6 +98,12 @@
       "spec_fingerprint": "spec1:sha256:88f08919e886596ef061e38187464eb95d52a0c468f3cfc3a3580a5494daa022",
       "spec_schema_version": 1
     },
+    "html_xpath_empty_attributes": {
+      "content_fingerprint": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "content_size_bytes": 0,
+      "spec_fingerprint": "spec1:sha256:3de186055e301f991716bd253dfd77cab245eab2be9a21629cc09952078efb2c",
+      "spec_schema_version": 1
+    },
     "json_full_page": {
       "content_fingerprint": "sha256:d1da45850448ef0dc317a67de8685e7a6e505db6fe94a1cd553786a888f74eac",
       "content_size_bytes": 74,
@@ -108,6 +114,18 @@
       "content_fingerprint": "sha256:d6be94c49f4d0c9c4084abadf66e4974c89e591c729aa792438ee51d47dee587",
       "content_size_bytes": 64,
       "spec_fingerprint": "spec1:sha256:e3a8d6e4efe2e815eef50bbedb7d13591a6b0594f90e374eaa6e84920ab75141",
+      "spec_schema_version": 1
+    },
+    "json_jsonpath_all_empty": {
+      "content_fingerprint": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "content_size_bytes": 0,
+      "spec_fingerprint": "spec1:sha256:06837f0868213e55026450f92a03c77b0d7ab5ef206dd2fd07bf0b75b98bd524",
+      "spec_schema_version": 1
+    },
+    "json_jsonpath_one_empty_one_text": {
+      "content_fingerprint": "sha256:bbe56d7c2d0f1f7271eb6f829800598a0a1c5a54f09cb49c47607e0698af7d6f",
+      "content_size_bytes": 2,
+      "spec_fingerprint": "spec1:sha256:fe151dce5d79ed4ba93b75bf35c4863a95d564296f0671bf39f636ff93c84fe3",
       "spec_schema_version": 1
     },
     "json_jsonpath_titles": {
@@ -279,6 +297,18 @@
       "content_fingerprint": "sha256:2f9f812138eb9ff74f59956bda959d30516c293b13e99b7327f170851569ae75",
       "content_size_bytes": 70,
       "spec_fingerprint": "spec1:sha256:d794b955037fdfca3bfa1c5e58af4d868fb5fbeb24be5940a9eda561e0bab326",
+      "spec_schema_version": 1
+    },
+    "xml_xpath_all_empty": {
+      "content_fingerprint": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "content_size_bytes": 0,
+      "spec_fingerprint": "spec1:sha256:985b575ad3f69ccefc05f13c82bb9d9156f2e2870dc6cf4ab19f01fc6a423c45",
+      "spec_schema_version": 1
+    },
+    "xml_xpath_string_no_match": {
+      "content_fingerprint": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "content_size_bytes": 0,
+      "spec_fingerprint": "spec1:sha256:748507cd704ee68960215beaf216c41636d04f1dea3d9f86d22aa2bf8b7a2c2e",
       "spec_schema_version": 1
     }
   },

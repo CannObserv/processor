@@ -351,6 +351,21 @@ on `co-processor`.
 - Notice to Watcher (CannObserv/watcher#394) and Archiver
   (CannObserv/archiver#718), not coordination: the contract didn't move.
 
+**Amended 2026-12-25 (co-core 0.60.1, matches without text are `empty`, processor#262):**
+- The pin moves from 0.60.0 to **0.60.1** (D5, Sections 2, 5 and 7):
+  `processor_version` is `0.60.1+4`. No golden digest moved, text or media;
+  the goldens' `co_core` is 0.60.1.
+- **An `xpath` or `jsonpath` whose matches all have no text gives no chunks**
+  (cannobserv#924), so the result is `empty` and the next spec runs. Two or more
+  such matches gave newlines before, stored as text: the limit Section 5 named
+  under 0.59.0 is gone. Five parity cases hold the rule and what it leaves
+  alone (Section 7).
+- The damaged-PDF case Section 3 leaves out is wider than #253 said: any
+  page-list entry that isn't a page, as co-core now documents (cannobserv#929).
+- Notice to Watcher (CannObserv/watcher#394) and Archiver
+  (CannObserv/archiver#718), not coordination: no model or `canonical_text`
+  moved. `align` stays at version 3, so the two deploys can come in either order.
+
 ---
 
 ## Why a new service
@@ -393,7 +408,7 @@ state and UI it should not have).
 | D2 | **Headless and stateless in v1**: no UI, no database. Idempotency is the write-if-absent store; correlation and dedupe are the issuer's (by `command_id`). |
 | D3 | **Own identities**: broker ACL user, GCS service account, bucket, tailnet tag. Observo's broker#62 `observo` user is stripped. |
 | D4 | **Own bucket** `gs://co-gcs-processor`, derived outputs only, so each reader's grant is a plain bucket-level `objectViewer`. *Amended 2026-11-15 (processor#130): was "Watcher's read grant"; Watcher's reader retired on watcher#420.* |
-| D5 | **co-core pinned exactly; Processor owns the pin** (0.60.0 today, processor#239). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
+| D5 | **co-core pinned exactly; Processor owns the pin** (0.60.1 today, processor#262). Bumps are deliberate (Section 5). Processor coordinates with Watcher only when a bump changes the contract: the `content.process` / `content.derived` models or `canonical_text` semantics. It **gives each issuer notice whenever `processor_version` moves**: Watcher re-baselines on it, and Archiver caches successes without it (amended 2026-12-20, processor#227). Watcher still pins co-core for contracts and the bus (`==0.19.7` on 2026-10-10), and that pin no longer has to equal Processor's. *Amended 2026-10-10 (processor#47, after watcher#350). Until then: matched to Watcher, in lockstep, since both sides extracted during shadow. Watcher agreed to that on 2026-10-02 (watcher#325), and neither side deployed a bump until the parity corpus passed on it unchanged. Amended 2026-10-21 (processor#57): essence resolution left the contract, so a change to it is notice (Section 5).* |
 | D6 | **Extraction runs in a killable child process** with a timeout and an address-space limit, never a thread. |
 | D7 | Broker `NOPERM` and `OOM` are **transient**; a reclaim **re-runs** the extraction (no dedupe key). |
 | D8 | **v1 scope is #629's requirements only.** |
@@ -436,7 +451,7 @@ processor-version pin on the command; no job API — the bus is the interface.
 | Thing | Value |
 |---|---|
 | Repo | `CannObserv/processor` — Python 3.12, uv, hatchling src layout |
-| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.60.0` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
+| Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.60.1` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
 | CI | the index's token minted through WIF as `co-pypi-reader` (org var `GCP_WIF_PROVIDER`), as in the other cohort repos (amended 2026-11-06, #121) |
 | VM | exe.dev `co-processor`, 8 GB, default `exeuntu` image, tag `processor` |
 | Service | systemd unit `processor`: `MemoryMax` below VM RAM, `Restart=on-failure`, `OOMPolicy=continue` (Section 4). Runs as its own user `processor` (no sudo, not in `docker`, no home), from a read-only release at `/srv/processor/live` that `scripts/deploy.sh` builds from a commit on `origin/main` (amended 2026-10-06, #2: the cohort's release standard, broker#22 / status#9) |
@@ -554,9 +569,12 @@ Serial: one command at a time.
    - **Not covered:** a PDF with no text on any page, which is `empty`; a
      `raw_bytes` output, which is a digest; line breaks within a page, which are
      gone; and every other type, whose lines aren't pages.
-   - **Nor a damaged PDF whose page list names a page that isn't in the file.**
-     pypdf skips the entry without an error, so each later page is one line early,
-     while a viewer still counts it. No real document checked does this.
+   - **Nor a damaged PDF whose page list has an entry that isn't a page:** a
+     reference to an object missing from the file, `null`, an empty dictionary, or
+     not a dictionary. pypdf skips the entry, and any pages under it, without
+     raising, while a viewer may count them. Each later line is then too low by the
+     number of pages skipped, not always by one. co-core documents the case since
+     0.60.1 (cannobserv#929). No real document checked does this.
    The media transforms (processor#197) run the same way, in the child:
    `audio_features(raw, media_type, spec)` and `align(reference, media_type,
    spec, target)` in `processors/align.py`.
@@ -914,7 +932,8 @@ reclaim re-running (not re-publishing) the extraction.
     version. `to_spec()` names it, which is why the issuer sends it whole. A
     spec that omits it is accepted, as co-core's model accepts it; refusing it
     would be a contract change, raised on CannObserv/archiver#662.
-- **co-core `==0.60.0`** since processor#239 (2026-12-24). Before it, `==0.59.0`
+- **co-core `==0.60.1`** since processor#262 (2026-12-25). Before it, `==0.60.0`
+  since processor#239 (2026-12-24), `==0.59.0`
   since processor#245 (2026-12-23), `==0.58.0`
   since processor#246 (2026-12-23), `==0.55.0`
   since processor#233 (2026-12-22), `==0.54.13`
@@ -928,6 +947,24 @@ reclaim re-running (not re-publishing) the extraction.
   from the first shadow command. Since D5's 2026-10-10 amendment, Watcher's lock
   no longer constrains this pin. Processor needs `GcsBlobStore` (0.19.3+), the
   `content.process` types (0.19.4) and `store_reporting` (0.41.0).
+  - **Across 0.60.0 → 0.60.1,** code moves in `pure/extract/` only:
+    `_xpath.py` and `json_.py` (the import-closure diff, processor#202). Six
+    files move in docstrings, `canonical.py` and `models/changes.py` among them.
+    `ALIGN_ALGORITHM_VERSION` stays 3.
+    - **Matches that all have no text give no chunks** (cannobserv#924): an
+      `xpath` on XML, an `xpath` on HTML attributes, text nodes or comments, and a
+      `jsonpath`. One such match was `empty` already. Two or more were newlines,
+      and are now `empty`.
+    - **Unchanged:** a result with text in any match keeps its empty ones, byte
+      for byte. An `xpath` function such as `string(//a)` still gives one chunk,
+      even an empty one, so `empty` is still a test of the bytes. `css`, and an
+      `xpath` on HTML elements, already skipped a region with no text.
+    - **Still not `empty`:** a feed whose items have every field empty gives tabs
+      (two such items, `\t\t\t\n\t\t\t`).
+    - The five new parity cases are the only added goldens, and none moved, text
+      or media; the real corpus held. Notice, not coordination: no model or
+      `canonical_text` moved. The lock moves the three co-core packages only, and
+      the generation stays 4.
   - **Across 0.59.0 → 0.60.0,** code moves in `pure/align/` only: `alignment.py`,
     `models.py` and `spec.py` (the import-closure diff, processor#202).
     `ALIGN_ALGORITHM_VERSION` is 3 (cannobserv#906); `FEATURES_ALGORITHM_VERSION`
@@ -967,7 +1004,7 @@ reclaim re-running (not re-publishing) the extraction.
       unchanged, blank pages included. Over #246's 107 sample PDFs, 1 moved: 3
       blank pages, to `empty`.
     - **Still not `empty`:** an `xpath` or `jsonpath` matching several nodes, all
-      without text, gives newlines.
+      without text, gives newlines. That held until 0.60.1 (cannobserv#924).
     - **`application/x-pdf` and `application/csv`** went to HTML before. A valid
       one's text therefore moves, and one that doesn't parse (a CSV that isn't
       UTF-8, say) is an `extraction_error`.
@@ -1201,6 +1238,11 @@ TDD, red first.
     and last. Its text splits into exactly its pages, in process under both PDF
     types and through the contained child. It fails if a page's own line break
     leaks or a blank page is dropped, which no golden shows.
+  - **Matches without text (amended 2026-12-25, processor#262).** A `jsonpath`,
+    an XML `xpath` and an `xpath` on HTML attributes, each matching two nodes
+    without text, are `empty`. Two must not move: one empty match beside one with
+    text keeps its line (`\nx`), and `string(//missing)` is one empty chunk, still
+    `empty`.
   - **The golden source (amended 2026-10-10, processor#47).** The v1 goldens
     were Watcher's: `_extract_and_fingerprint` at Watcher `a5d6f34`, on co-core
     0.19.7. watcher#350 deleted that code. `scripts/gen_parity_goldens.py` now
@@ -1254,7 +1296,7 @@ TDD, red first.
     compared with `co_core.pure.align` in-process. Its first run, on a real
     pair, is on processor#197.
 - **Pin test.** The lock's co-core equals the expected exact version and
-  `processor_version(LOCAL_GENERATION) == "0.60.0+4"` — a bump is a deliberate,
+  `processor_version(LOCAL_GENERATION) == "0.60.1+4"` — a bump is a deliberate,
   test-failing act. So is moving the extraction stack (Section 5, processor#71,
   processor#112, processor#138, processor#140).
 - **Shells — one test per Section 4 row.** Input/output stores: a local co-core
@@ -1328,7 +1370,7 @@ writing-plans for v1 there. Implementation happens on `co-processor`.
 
 ---
 
-## Contract quick reference (co-core 0.19.4–0.60.0, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, the media transforms' additions, in 0.54.10, `attempts_exhausted` with the failure fact's `processor_version`, in 0.54.13, `extractor_for_config`, in 0.59.0, and the alignment document's reasons, in 0.60.0)
+## Contract quick reference (co-core 0.19.4–0.60.1, unchanged across them but the refusal, added in 0.32.0, `dead_lettered`, in 0.37.0, `store_reporting`, in 0.41.0, the media transforms' additions, in 0.54.10, `attempts_exhausted` with the failure fact's `processor_version`, in 0.54.13, `extractor_for_config`, in 0.59.0, and the alignment document's reasons, in 0.60.0)
 
 | Need | Name | Module |
 |---|---|---|
@@ -1349,8 +1391,8 @@ writing-plans for v1 there. Implementation happens on `co-processor`.
 
 Field rules the Emit classes enforce: `output_digest` is `sha256:<hex>`
 (`canonical_text_fingerprint`), `input_digest` is bare hex; `empty ⇔
-canonical_text(chunks) == b""` — bytes, not chunk count (a `jsonpath`
-that matches one empty string is one chunk); when `empty`, `output_digest` and `output_uri` are `None`
+canonical_text(chunks) == b""` — bytes, not chunk count (an `xpath`
+`string(//a)` with no match is one empty chunk); when `empty`, `output_digest` and `output_uri` are `None`
 and `output_size_bytes` is `0`; `output_media_type` must be
 `CANONICAL_TEXT_MEDIA_TYPE` (since 0.54.10, one of the three processors' types:
 the registry pairs each with its processor); `spec_fingerprint` is `None` if the derivation

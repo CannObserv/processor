@@ -19,8 +19,10 @@ from pathlib import Path
 
 import pytest
 from co_core.pure.extract.canonical import CANONICAL_TEXT_MEDIA_TYPE
-from co_core.pure.extract.dispatch import EXTRACTOR_BY_ESSENCE
+from co_core.pure.extract.dispatch import EXTRACTOR_BY_ESSENCE, extractor_for_config
 from co_core.pure.extract.errors import UnsupportedExtractionError
+from co_core.pure.extract.extraction_defaults import extraction_config_from_spec
+from co_core.pure.extract.media_type import extraction_overrides_for_essence
 from pypdf import PdfReader
 
 from processor.processors import TRANSFORMS
@@ -214,6 +216,34 @@ def test_raw_bytes_of_nothing_is_empty() -> None:
 def test_a_document_with_no_text_is_empty_so_the_next_spec_runs(case_id: str) -> None:
     # Until 0.59.0 the scan was two newlines and the Word file HTML garbage (#245).
     assert _run(_case(case_id)).empty
+
+
+@pytest.mark.parametrize(
+    "case_id", ["json_jsonpath_all_empty", "xml_xpath_all_empty", "html_xpath_empty_attributes"]
+)
+def test_matches_that_all_have_no_text_are_empty_so_the_next_spec_runs(case_id: str) -> None:
+    # Until 0.60.1 two such matches were one newline, stored as text (cannobserv#924, #262).
+    outcome = _run(_case(case_id))
+    assert outcome.empty
+    assert outcome.text == b""
+
+
+def test_an_empty_match_beside_one_with_text_keeps_its_line() -> None:
+    # The fix's other half: text with empty matches is byte-identical (cannobserv#924).
+    assert _run(_case("json_jsonpath_one_empty_one_text")).text == b"\nx"
+
+
+def test_empty_is_a_test_of_the_bytes_not_of_the_chunk_count() -> None:
+    # An xpath function gives one chunk, even an empty one: still empty (cannobserv#924).
+    case = _case("xml_xpath_string_no_match")
+    raw = (CORPUS / "inputs" / case["input"]).read_bytes()
+    config = {
+        **extraction_config_from_spec(case["source_spec"]),
+        **extraction_overrides_for_essence(case["media_type"]),
+    }
+    chunks = extractor_for_config(config, case["media_type"]).extract(raw, config=config).chunks
+    assert len(chunks) == 1
+    assert _run(case).empty
 
 
 @pytest.mark.parametrize(
