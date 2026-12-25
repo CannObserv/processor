@@ -33,7 +33,7 @@ class ExtractOutcome:
 
     text: bytes
     output_digest: str | None  # sha256:<hex>; None when empty
-    empty: bool  # canonical_text(chunks) == b"", not "no chunks": a jsonpath can match ""
+    empty: bool  # canonical_text(chunks) == b"", not "no chunks": string(//a) is one chunk
     spec_fingerprint: str | None  # None when co-core cannot derive one
     spec_schema_version: int
     processor_version: str
