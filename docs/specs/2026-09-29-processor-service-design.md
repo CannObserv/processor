@@ -353,7 +353,8 @@ on `co-processor`.
 
 **Amended 2026-12-25 (co-core 0.60.1, matches without text are `empty`, processor#262):**
 - The pin moves from 0.60.0 to **0.60.1** (D5, Sections 2, 5 and 7):
-  `processor_version` is `0.60.1+4`. No golden moved, text or media.
+  `processor_version` is `0.60.1+4`. No golden digest moved, text or media;
+  the goldens' `co_core` is 0.60.1.
 - **An `xpath` or `jsonpath` whose matches all have no text gives no chunks**
   (cannobserv#924), so the result is `empty` and the next spec runs. Two or more
   such matches gave newlines before, stored as text: the limit Section 5 named
