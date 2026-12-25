@@ -22,6 +22,7 @@ from co_core.pure.extract.canonical import CANONICAL_TEXT_MEDIA_TYPE
 from co_core.pure.extract.dispatch import EXTRACTOR_BY_ESSENCE, extractor_for_config
 from co_core.pure.extract.errors import UnsupportedExtractionError
 from co_core.pure.extract.extraction_defaults import extraction_config_from_spec
+from co_core.pure.extract.media_type import extraction_overrides_for_essence
 from pypdf import PdfReader
 
 from processor.processors import TRANSFORMS
@@ -236,7 +237,10 @@ def test_empty_is_a_test_of_the_bytes_not_of_the_chunk_count() -> None:
     # An xpath function gives one chunk, even an empty one: still empty (cannobserv#924).
     case = _case("xml_xpath_string_no_match")
     raw = (CORPUS / "inputs" / case["input"]).read_bytes()
-    config = extraction_config_from_spec(case["source_spec"])
+    config = {
+        **extraction_config_from_spec(case["source_spec"]),
+        **extraction_overrides_for_essence(case["media_type"]),
+    }
     chunks = extractor_for_config(config, case["media_type"]).extract(raw, config=config).chunks
     assert len(chunks) == 1
     assert _run(case).empty
