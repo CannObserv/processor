@@ -132,5 +132,21 @@
   {"id": "pdf_x_pdf", "input": "minutes.pdf", "media_type": "application/x-pdf",
    "source_spec": {"extraction": {"algorithm": "full_page"}}},
   {"id": "csv_application_csv", "input": "licenses.csv", "media_type": "application/csv",
-   "source_spec": {"extraction": {"algorithm": "full_page"}}}
+   "source_spec": {"extraction": {"algorithm": "full_page"}}},
+  {"id": "json_jsonpath_all_empty", "input": "empty_matches.json", "media_type": "application/json",
+   "source_spec": {"extraction": {"algorithm": "jsonpath", "selector": "$.empty[*]"}},
+   "source": "two empty strings (cannobserv#924, #262); a newline, not empty, until 0.60.1"},
+  {"id": "json_jsonpath_one_empty_one_text", "input": "empty_matches.json",
+   "media_type": "application/json",
+   "source_spec": {"extraction": {"algorithm": "jsonpath", "selector": "$.mixed[*]"}},
+   "source": "an empty match beside one with text keeps its line (cannobserv#924, #262)"},
+  {"id": "xml_xpath_all_empty", "input": "empty_matches.xml", "media_type": "application/xml",
+   "source_spec": {"extraction": {"algorithm": "xpath", "selector": "//notice"}},
+   "source": "two empty elements (cannobserv#924, #262); a newline, not empty, until 0.60.1"},
+  {"id": "xml_xpath_string_no_match", "input": "empty_matches.xml", "media_type": "application/xml",
+   "source_spec": {"extraction": {"algorithm": "xpath", "selector": "string(//missing)"}},
+   "source": "an xpath function gives one chunk, even an empty one (cannobserv#924, #262)"},
+  {"id": "html_xpath_empty_attributes", "input": "empty_attributes.html", "media_type": "text/html",
+   "source_spec": {"extraction": {"algorithm": "xpath", "selector": "//p/@title"}},
+   "source": "two empty attributes (cannobserv#924, #262); a newline, not empty, until 0.60.1"}
 ]
