@@ -366,6 +366,11 @@ on `co-processor`.
   (CannObserv/archiver#718), not coordination: no model or `canonical_text`
   moved. `align` stays at version 3, so the two deploys can come in either order.
 
+**Amended 2026-12-26 (CI's Valkey has a second registry, processor#261):**
+- `scripts/ci_service.sh` starts CI's `valkey/valkey:7.2.14` in place of
+  `services:`. It pulls from `mirror.gcr.io`, then ECR Public. The engine and
+  its version are unchanged.
+
 ---
 
 ## Why a new service

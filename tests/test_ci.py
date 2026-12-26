@@ -1,23 +1,41 @@
 """The CI workflow's load-bearing choices (#12), pinned so they cannot drift quietly."""
 
+import hashlib
 import re
+import shlex
 import socket
+import subprocess
+import warnings
 from pathlib import Path
 
 import pytest
 import yaml
 
-WORKFLOW = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ci.yml"
+REPO = Path(__file__).resolve().parents[1]
+WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
 WIF_SA = "co-pypi-reader@co-gcs.iam.gserviceaccount.com"
 # The broker's exact engine: Valkey 7.2.14 since broker#85 (processor#54). redis-py
 # sends CLIENT SETINFO on every connect, and 7.2 is the first engine that has it, so the
 # ACL checks it: the broker grants it with the engine, and the suite's user mirrors that.
-# valkey/valkey, the image broker#85 names, via Google's mirror (#43). A 7.0 rollback
-# (broker#85) reverts this pin and the grant together: 7.0 refuses +client|setinfo.
-BROKER_REDIS = "mirror.gcr.io/valkey/valkey:7.2.14"
+# valkey/valkey, the image broker#85 names; ci_service.sh picks the registry (#261). A
+# 7.0 rollback (broker#85) reverts this pin and the grant together: 7.0 refuses
+# +client|setinfo.
+BROKER_REDIS = "valkey/valkey:7.2.14"
 # The engine's own client: the image's redis-cli is only a compat symlink.
-HEALTH_CMD = '--health-cmd "valkey-cli ping"'
-MIRROR = "mirror.gcr.io/"
+HEALTH_CMD = "valkey-cli ping"
+# Starts a job's service container, from a second registry when the first refuses the
+# pull (#261, gregoryfoster/skills#854). A copy of the skill's, never edited here.
+SERVICE = REPO / "scripts" / "ci_service.sh"
+VENDORED = "skills-vendor/*/skills/init-project-fastapi/assets"
+# Docker Hub's names. GitHub's shared runners exhaust its anonymous pull limit: on
+# 2026-10-09 the redis service failed to pull twice, and since #34 a red main run blocks
+# scripts/deploy.sh (#43).
+DOCKER_HUB = {
+    "docker.io",
+    "index.docker.io",
+    "registry-1.docker.io",
+    "registry.hub.docker.com",
+}
 AUDIT_WORKFLOW = WORKFLOW.parent / "audit.yml"
 # co-processor's image: every job runs on it, not ubuntu-latest (#81, as broker#88).
 NODE = "co-processor"
@@ -165,8 +183,7 @@ def _runners() -> dict[str, str]:
 
 def test_every_job_runs_on_the_nodes_image() -> None:
     """Not ubuntu-latest, which moved to 26.04 under us (#81, as broker#88): the
-    shell lint and the suite run on co-processor's userland, and the bus's
-    fallback is 24.04's apt valkey-server, 7.2.14 in noble-updates."""
+    shell lint and the suite run on co-processor's userland."""
     runners = _runners()
     assert {"ci.yml:lint", "ci.yml:test", "audit.yml:audit"} <= set(runners)
     assert set(runners.values()) == {NODE_IMAGE}, runners
@@ -219,12 +236,47 @@ def test_lint_gates(ci: dict) -> None:
 
 def test_the_whole_suite_runs_against_the_brokers_redis(ci: dict) -> None:
     job = ci["jobs"]["test"]
-    redis = job["services"]["redis"]
-    assert redis["image"] == BROKER_REDIS
-    assert "6379:6379" in redis["ports"]
-    assert HEALTH_CMD in redis["options"]
+    words = shlex.split(_engine_step(job)["run"])
+    assert words[:2] == ["bash", "$GITHUB_WORKSPACE/scripts/ci_service.sh"]
+    assert dict(zip(words[2::2], words[3::2], strict=True)) == {
+        "--image": BROKER_REDIS,
+        "--name": "redis",
+        "--publish": "6379:6379",
+        "--health-cmd": HEALTH_CMD,
+    }
     runs = [line for line in _runs(job).splitlines() if "pytest" in line]
     assert runs == [FULL_SUITE, INTEGRATION], "a marker filter would drop the integration tests"
+
+
+def _engine_step(job: dict) -> dict:
+    (step,) = [s for s in _steps(job) if SERVICE.name in s.get("run", "")]
+    return step
+
+
+def test_no_job_takes_a_service_from_one_registry(ci: dict) -> None:
+    """``services:`` takes one image: when its registry refuses the pull, the job fails
+    before any step, and the commit has no verdict for deploy.sh (#261)."""
+    assert [name for name, job in ci["jobs"].items() if "services" in job] == []
+
+
+def test_the_engine_starts_before_either_suite_whatever_the_trigger(ci: dict) -> None:
+    """One of the two pytest steps always runs, and both need the bus: no ``if:``."""
+    job = ci["jobs"]["test"]
+    engine = _engine_step(job)
+    assert "if" not in engine and "continue-on-error" not in engine
+    steps = _steps(job)
+    for command in (FULL_SUITE, INTEGRATION):
+        assert steps.index(engine) < steps.index(_step_running(job, command))
+
+
+def test_a_failed_job_prints_the_engines_log(ci: dict) -> None:
+    """``services:`` printed it when the job ended; a step's container doesn't. Only once
+    the engine came up: ci_service.sh prints the log of one that didn't."""
+    job = ci["jobs"]["test"]
+    last = _steps(job)[-1]
+    assert last["run"] == "docker logs redis"
+    assert last["if"] == "${{ failure() && steps.redis.outcome == 'success' }}"
+    assert _engine_step(job)["id"] == "redis"
 
 
 # The local-gate attestation (#147; shipping-work's references/attestation.md).
@@ -234,7 +286,7 @@ def test_the_whole_suite_runs_against_the_brokers_redis(ci: dict) -> None:
 # attested PR still runs that, on the inverse condition.
 FULL_SUITE = "uv run pytest"
 INTEGRATION = "uv run pytest -m integration"
-REPO = "CannObserv/processor"
+GITHUB_REPO = "CannObserv/processor"
 
 
 def _step_running(job: dict, command: str) -> dict:
@@ -463,12 +515,12 @@ def _job_run(
 
     ``status`` is whether the head carries ``gate/local`` = ``success``. The attest
     step's output exists only if that step ran, as on Actions."""
-    github: dict = {"event_name": event, "ref": ref, "repository": REPO}
+    github: dict = {"event_name": event, "ref": ref, "repository": GITHUB_REPO}
     if event == "pull_request":
         github["event"] = {
             "pull_request": {
                 "user": {"type": "Bot" if bot else "User"},
-                "head": {"repo": {"full_name": "someone/processor" if fork else REPO}},
+                "head": {"repo": {"full_name": "someone/processor" if fork else GITHUB_REPO}},
             }
         }
     context = {"github": github, "steps": {}}
@@ -562,7 +614,57 @@ def _images(workflows: Path = WORKFLOW.parent) -> list[tuple[str, str]]:
     return found
 
 
-IMAGES = _images()
+def _asked_images(workflows: Path = WORKFLOW.parent) -> list[tuple[str, str]]:
+    """``(workflow:job:step n, image)`` for every ``--image`` a step gives ci_service.sh.
+
+    An expression reads as ``$EXPR``, which the script takes in a tag only. A step that
+    names the script and no image reads as ``""``, which the script refuses. An image in a
+    step's own ``docker run`` or ``docker pull`` isn't read."""
+    found = []
+    for path in sorted(workflows.glob("*.y*ml")):
+        for name, job in yaml.safe_load(path.read_text()).get("jobs", {}).items():
+            for n, step in enumerate(job.get("steps") or [], start=1):
+                run = str(step.get("run", ""))
+                if SERVICE.name not in run:
+                    continue
+                run = re.sub(r"\$\{\{.*?\}\}", "$EXPR", run).replace("\\\n", " ")
+                words = shlex.split(run, comments=True)
+                images = [b for a, b in zip(words, words[1:], strict=False) if a == "--image"]
+                found += [(f"{path.name}:{name}:step {n}", image) for image in images or [""]]
+    return found
+
+
+def _registry(image: str) -> str:
+    """Where an image is pulled from, by Docker's reference grammar: the first component
+    names a registry only with a ``.``, ``:`` or capital in it, or as ``localhost``."""
+    first, slash, _ = image.partition("/")
+    named = "." in first or ":" in first or first != first.lower()
+    return first if slash and (named or first == "localhost") else "docker.io"
+
+
+def _unreadable(image: str) -> bool:
+    """An expression where the registry is named: the file doesn't say where it pulls
+    from. One past the first ``/`` leaves the registry readable."""
+    return "${{" in image.partition("/")[0]
+
+
+def _from_docker_hub(image: str) -> bool:
+    return _unreadable(image) or _registry(image) in DOCKER_HUB
+
+
+def _hub_pulls(workflows: Path = WORKFLOW.parent, service: Path = SERVICE) -> list[str]:
+    """What the workflows would pull from Docker Hub, and what ``service`` refuses to
+    pull. The script itself says what it would pull, so an edit to its registries is
+    read too."""
+    pulled, bad = _images(workflows), []
+    for site, image in _asked_images(workflows):
+        asked = subprocess.run(
+            ["bash", str(service), "--refs", image], capture_output=True, text=True, timeout=30
+        )
+        pulled += [(site, ref) for ref in asked.stdout.split()]
+        if asked.returncode != 0:
+            bad.append(f"{site}: {asked.stderr.strip()}")
+    return bad + [f"{site}: {image}" for site, image in pulled if _from_docker_hub(image)]
 
 
 def test_the_image_sweep_finds_docker_step_images(tmp_path: Path) -> None:
@@ -574,19 +676,91 @@ def test_the_image_sweep_finds_docker_step_images(tmp_path: Path) -> None:
     assert _images(tmp_path) == [("x.yml:j:step 2", "redis:7")]
 
 
-def test_the_image_sweep_finds_the_redis_service() -> None:
+def test_the_image_sweep_finds_the_brokers_engine() -> None:
     # Guard the guard: a sweep that finds nothing passes vacuously.
-    assert "ci.yml:test:redis" in {site for site, _ in IMAGES}
+    assert BROKER_REDIS in {image for _, image in _asked_images()}
 
 
-@pytest.mark.parametrize(("site", "image"), IMAGES, ids=[s for s, _ in IMAGES])
-def test_image_comes_from_the_mirror(site: str, image: str) -> None:
-    # An image named without a registry is an anonymous Docker Hub pull, whose limit
-    # GitHub's shared runners exhaust: on 2026-10-09 the redis service failed to pull
-    # twice, and since #34 a red main run blocks scripts/deploy.sh (#43). The mirror
-    # serves the same official images (same index digest) with no limit or credential.
-    assert image.startswith(MIRROR), (
-        f"{site} pulls {image!r}, which is not on {MIRROR}: an image with no registry, "
-        f"or on docker.io, is an anonymous Docker Hub pull. "
-        f"Use {MIRROR}library/<image> for an official image."
+def test_no_image_is_pulled_from_docker_hub() -> None:
+    """An image named without a registry is an anonymous Docker Hub pull (#43)."""
+    assert _hub_pulls() == [], (
+        "pulled from Docker Hub, or refused by ci_service.sh: start a service with "
+        "scripts/ci_service.sh, and take any other image from mirror.gcr.io or public.ecr.aws"
     )
+
+
+SERVICE_STEP = "steps: [{run: bash scripts/ci_service.sh --name x --image %s}]"
+
+
+@pytest.mark.parametrize(("job", "clean"), [
+    ("container: redis:7", False),
+    ("container: {image: docker.io/library/redis:7}", False),
+    ("services: {redis: {image: valkey/valkey:7.2.14}}", False),
+    ("services: {redis: {image: '${{ vars.IMAGE }}'}}", False),
+    ("steps: [{uses: 'docker://redis:7'}]", False),
+    ("services: {redis: {image: mirror.gcr.io/valkey/valkey:7.2.14}}", True),
+    ("services: {redis: {image: public.ecr.aws/valkey/valkey:7.2.14}}", True),
+    (SERVICE_STEP % "valkey/valkey:7.2.14", True),
+    (SERVICE_STEP % "docker.io/valkey/valkey:7.2.14", False),
+    (SERVICE_STEP % "someone/else:1", False),
+    ("steps: [{run: bash scripts/ci_service.sh --name x}]", False),
+])  # fmt: skip
+def test_the_hub_check_reads_any_workflow(tmp_path: Path, job: str, clean: bool) -> None:
+    """Not ci.yml alone, and both registries pass."""
+    (tmp_path / "other.yaml").write_text(f"jobs:\n  j:\n    {job}\n")
+    assert (_hub_pulls(tmp_path) == []) is clean
+
+
+def test_the_hub_check_reads_the_scripts_own_registries(tmp_path: Path) -> None:
+    # A stub, not an edit of the real one, whose text a newer version may change.
+    stub = tmp_path / SERVICE.name
+    stub.write_text('echo "docker.io/$2"\n')
+    assert [pull.partition(": ")[2] for pull in _hub_pulls(service=stub)] == [
+        f"docker.io/{BROKER_REDIS}"
+    ]
+
+
+def _version(text: str, mark: str) -> int:
+    """A copied script's version; 0 for one with no marker."""
+    found = re.search(rf"(?m)^{mark}: version (\d+)$", text)
+    return int(found[1]) if found else 0
+
+
+SERVICE_MARK = "# init-project-fastapi-ci-service"
+
+
+def _unedited(text: str) -> bool:
+    """Whether the copy still has the sha256 the skill recorded in it, which is taken
+    with the recorded digest zeroed."""
+    line = re.compile(rf"(?m)^({SERVICE_MARK}-sha256: )(.*)$")
+    recorded = line.search(text)
+    zeroed = line.sub(rf"\g<1>{'0' * 64}", text)
+    return bool(recorded) and recorded[2] == hashlib.sha256(zeroed.encode()).hexdigest()
+
+
+def test_ci_service_is_the_skills_own_and_current() -> None:
+    """Never edited here: the next copy would drop the edit. A lag only warns, so a
+    submodule bump's own PR stays green. No vendored copy at all fails, unlike the
+    skill's test: this one would otherwise go blind when upstream moves the file."""
+    text = SERVICE.read_text()
+    assert _unedited(text), (
+        f"{SERVICE.name} was edited by hand: restore it from {VENDORED}/{SERVICE.name}, "
+        "and raise the change on gregoryfoster/skills"
+    )
+    vendored = sorted(REPO.glob(f"{VENDORED}/{SERVICE.name}"))
+    assert vendored, "skills-vendor/ is not initialised (bash .skills/doctor.sh), or moved it"
+    mine = _version(text, SERVICE_MARK)
+    for path in vendored:
+        theirs = _version(path.read_text(), SERVICE_MARK)
+        if theirs > mine:
+            warnings.warn(
+                f"scripts/{SERVICE.name} is version {mine}, the vendored skill's is version "
+                f"{theirs}: cp {path.relative_to(REPO)} scripts/{SERVICE.name}",
+                stacklevel=1,
+            )
+
+
+def test_a_hand_edit_of_ci_service_shows() -> None:
+    text = SERVICE.read_text()
+    assert not _unedited(text + "true\n")
+    assert not _unedited(re.sub(rf"(?m)^{SERVICE_MARK}.*\n", "", text)), "its marker removed"
