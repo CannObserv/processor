@@ -76,9 +76,9 @@ git pull --ff-only                              # in this checkout
 - A major passes `tests/test_ci.py`'s floor (`ACTIONS`) as it is. Raising the floor is a PR of its own: never push to Dependabot's branch, since Dependabot stops rebasing a PR someone else has pushed to.
 - **No deploy:** an action bump touches `.github/` alone, which is outside `RUNTIME_*` ([MONITORING.md § The drift check](MONITORING.md#the-drift-check)).
 
-**The runner image.** Every job in `ci.yml` and `audit.yml` runs on `ubuntu-24.04`, co-processor's image, not `ubuntu-latest`. That is 26.04 now: main's run 41003391205 (2026-10-30) ran on `ubuntu-26.04` (#81, as broker#88). The shell lint and the suite then run on the node's userland. `tests/test_ci.py` holds every `runs-on` to one image, and on co-processor holds that image to `/etc/os-release`. So a node upgrade fails the suite there until the pins move with it.
+**The runner image.** Every job in `ci.yml` and `audit.yml` runs on `ubuntu-24.04`, co-processor's image, not `ubuntu-latest`. That is 26.04 now (main's run 41003391205, 2026-10-30; #81, as broker#88), and the shell lint and the suite should run on the node's userland. `tests/test_ci.py` holds every `runs-on` to one image, and on co-processor holds that image to `/etc/os-release`. So a node upgrade fails the suite there until the pins move with it.
 
-**The bus's image.** `test` starts Valkey with `scripts/ci_service.sh`, the skill's (`init-project-fastapi`), copied and never edited. `tests/test_ci.py` fails on an edit, and on any workflow's Docker Hub image. It warns when a skills bump brings a newer version, with the `cp` that takes it.
+**The bus's image.** `scripts/ci_service.sh` is `init-project-fastapi`'s, copied, never edited. `tests/test_ci.py` fails on an edit or a Docker Hub image in any workflow, and warns, with the `cp`, when a skills bump brings a newer one.
 
 ## Local-gate attestation
 
