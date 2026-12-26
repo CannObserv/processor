@@ -1,6 +1,7 @@
 """The CI workflow's load-bearing choices (#12), pinned so they cannot drift quietly."""
 
 import hashlib
+import os
 import re
 import shlex
 import socket
@@ -50,6 +51,10 @@ ACTIONS = {
     "astral-sh/setup-uv": 10,
     "google-github-actions/auth": 3,
 }
+# § CI pins and Dependabot's table: each action `ci.yml` pins, by its full version.
+PIN_DOC = REPO / "docs" / "DEPENDENCIES.md"
+PIN_ROW = re.compile(r"^\| `([\w.-]+/[\w./-]+)` \| (v\d+\.\d+\.\d+) \|$", re.MULTILINE)
+PIN_VERSION = re.compile(r"^[ \t]+(?:- )?uses: ([^@\s]+)@\S+ # (v\d+\.\d+\.\d+)$", re.MULTILINE)
 # YAML drops comments, so the pin's `# vX.Y.Z` is read from the text.
 PIN = re.compile(r"^[ \t]+(?:- )?uses: ([^@\s]+)@\S+ # v(\d+)\.\d+\.\d+$", re.MULTILINE)
 # A `uses:` key, not the word in a comment.
@@ -145,6 +150,43 @@ def test_actions_are_at_or_above_their_floor(workflow: str) -> None:
     for action, major in pins:
         assert action in ACTIONS, f"{action}: an action with no floor here"
         assert int(major) >= ACTIONS[action], f"{action} v{major} < v{ACTIONS[action]}"
+
+
+def test_the_pin_table_matches_ci() -> None:
+    """A mismatch fails here and in the ship gate, and only warns in CI. ``test`` is a
+    required check, and nobody pushes to a Dependabot branch, so a failure there would
+    keep every bump from merging. The next ship then can't go out until the row moves.
+    ``audit.yml``'s pins are ``ci.yml``'s (tests/test_lock_audit.py)."""
+    pins = set(PIN_VERSION.findall(WORKFLOW.read_text()))
+    assert pins, "found no pin in ci.yml: the pattern broke"
+    rows = set(PIN_ROW.findall(PIN_DOC.read_text()))
+    if rows == pins:
+        return
+    message = (
+        f"{PIN_DOC.name}'s pin table doesn't match ci.yml: "
+        f"the table alone has {sorted(rows - pins)}, ci.yml alone {sorted(pins - rows)}"
+    )
+    if not os.environ.get("CI"):
+        pytest.fail(message)
+    warnings.warn(message, stacklevel=1)
+
+
+@pytest.mark.parametrize("edit", [
+    lambda table: re.sub(r"(setup-uv` \| v)\d+", r"\g<1>1", table),  # a stale row
+    lambda table: re.sub(r"(?m)^\| `astral-sh/setup-uv`.*\n", "", table),  # a missing one
+    lambda table: table + "\n| `someone/else` | v1.0.0 |\n",  # one ci.yml doesn't use
+], ids=["stale", "missing", "extra"])  # fmt: skip
+def test_a_stale_pin_table_fails_locally_and_warns_in_ci(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, edit
+) -> None:
+    stale = tmp_path / PIN_DOC.name
+    stale.write_text(edit(PIN_DOC.read_text()))
+    monkeypatch.setattr(f"{__name__}.PIN_DOC", stale)
+    monkeypatch.delenv("CI", raising=False)
+    assert isinstance(_outcome_of(test_the_pin_table_matches_ci), pytest.fail.Exception)
+    monkeypatch.setenv("CI", "true")
+    with pytest.warns(UserWarning, match="pin table doesn't match"):
+        test_the_pin_table_matches_ci()
 
 
 def test_the_uses_count_skips_comments() -> None:
