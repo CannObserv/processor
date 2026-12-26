@@ -13,12 +13,12 @@ What Processor pins and how each pin moves: the CI workflow's actions and images
 
 Ported from broker#88 and broker#90 (#80).
 
-**Pins.** Every `uses:` in `ci.yml` and `audit.yml` takes the form `owner/action@<40-hex sha> # vX.Y.Z`. A tag can be moved, and setup-uv publishes no floating major since v8. As of #80, with setup-uv moved by #110 (Dependabot's first PR here) and #148:
+**Pins.** Every `uses:` in `ci.yml` and `audit.yml` takes the form `owner/action@<40-hex sha> # vX.Y.Z`. A tag can be moved, and setup-uv publishes no floating major since v8. As of #80, with setup-uv moved by #110 (Dependabot's first PR here), #148 and #174:
 
 | Action | Pin |
 |---|---|
 | `actions/checkout` | v7.0.1 |
-| `astral-sh/setup-uv` | v10.4.0 |
+| `astral-sh/setup-uv` | v10.4.2 |
 | `google-github-actions/auth` | v3.0.0 |
 
 These are broker's majors (operator, 2026-10-29). `tests/test_dependabot.py` holds the form. `tests/test_ci.py` holds each major to a floor, so a Dependabot major passes and a downgrade fails. `tests/test_lock_audit.py` holds `audit.yml`'s pins equal to `ci.yml`'s.
