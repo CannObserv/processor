@@ -712,9 +712,12 @@ def test_the_hub_check_reads_any_workflow(tmp_path: Path, job: str, clean: bool)
 
 
 def test_the_hub_check_reads_the_scripts_own_registries(tmp_path: Path) -> None:
-    edited = tmp_path / SERVICE.name
-    edited.write_text(SERVICE.read_text().replace("mirror.gcr.io/", "docker.io/"))
-    assert _hub_pulls(service=edited)
+    # A stub, not an edit of the real one, whose text a newer version may change.
+    stub = tmp_path / SERVICE.name
+    stub.write_text('echo "docker.io/$2"\n')
+    assert [pull.partition(": ")[2] for pull in _hub_pulls(service=stub)] == [
+        f"docker.io/{BROKER_REDIS}"
+    ]
 
 
 def _version(text: str, mark: str) -> int:
@@ -758,5 +761,5 @@ def test_ci_service_is_the_skills_own_and_current() -> None:
 
 def test_a_hand_edit_of_ci_service_shows() -> None:
     text = SERVICE.read_text()
-    assert not _unedited(text.replace("WAIT=60", "WAIT=90"))
+    assert not _unedited(text + "true\n")
     assert not _unedited(re.sub(rf"(?m)^{SERVICE_MARK}.*\n", "", text)), "its marker removed"
