@@ -740,7 +740,8 @@ def _unedited(text: str) -> bool:
 
 def test_ci_service_is_the_skills_own_and_current() -> None:
     """Never edited here: the next copy would drop the edit. A lag only warns, so a
-    submodule bump's own PR stays green."""
+    submodule bump's own PR stays green. No vendored copy at all fails, unlike the
+    skill's test: this one would otherwise go blind when upstream moves the file."""
     text = SERVICE.read_text()
     assert _unedited(text), (
         f"{SERVICE.name} was edited by hand: restore it from {VENDORED}/{SERVICE.name}, "
