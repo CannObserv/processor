@@ -217,7 +217,7 @@ def test_the_reboot_chain_stops_the_service() -> None:
 
 
 def test_the_scratch_redis_is_no_datastore() -> None:
-    """``localhost:6379`` holds test data only: no recovery point. Its packages stay
+    """``localhost:6379`` holds smoke-run data only (#252): no recovery point. Its packages stay
     the skill's default ``redis`` held step, since their postinst restarts it."""
     assert _named("datastore") == []
     assert _named("backup") == []
