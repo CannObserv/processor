@@ -39,8 +39,8 @@ December replayed, from the 1st to the 28th (16 deploys, 17 skills bumps, 7 knob
 
 ## Steps
 
-1. **Tests first, the build.** The harness leaves submodules out, so our tests give its world a small vendor repo and a gitlink. Cases: the release holds the skill at the pinned commit, not at the checkout's; a pin the checkout doesn't have refuses the deploy before the switch and names `git submodule update`.
-2. **`build_extra`,** with `patch-due.sh`, `report.sh` and both installers in `REQUIRED_ARTIFACTS`.
+1. **Tests first, the build.** The harness leaves submodules out, so our tests give its world a small vendor repo and a gitlink. Cases: the release holds the skill at the pinned commit, not at the checkout's; a pin that can't be fetched, or a submodule never initialised, refuses the deploy before the switch.
+2. **`build_extra`.** Revised in review: it fetches a pin the checkout lacks, and refuses only when it can't. The scripts are not in `REQUIRED_ARTIFACTS`: that would refuse a rollback to a build with an older skill, so `post_verify` says it instead.
 3. **`post_verify` says when the installed units need a re-install.** It runs both installers from `live` with `--check` through `sudo -n`, which writes nothing. It also says when a rollback's release has no patching scripts. A note, never a rollback. Today that check is a manual step after each skills bump, and bumps will no longer be when it matters.
 4. **The drift check:** `.skills/patching-hosts` joins `RUNTIME_FILES`, and a skills bump counts by the files the units run. Tests: a bump that changes one counts, one that doesn't is `none that runs`, one that can't be read counts, GitHub refusing the second repo is silent, and the walk asks for each commit's tree once.
 5. **Docs:** `PATCHING.md` (both units' sections, "One copy of the knob"), `DEPLOYMENT.md`, `SKILLS.md`, `AGENTS.md`'s deploy rule, the knob's comments. `AGENTS.md` has 1 token left, `DEPLOYMENT.md` 37 and `PATCHING.md` 153, so each addition replaces something.
@@ -64,7 +64,9 @@ On a scratch layout with two releases and a `live` link, without root, at `e2808
 - `patch-due.sh --print` from the release reads `ok`.
 - The skill adds 2.0 MB to a 175 MB release.
 
-**Not checked:** `report.sh` run from a release, and either installer as root on `/srv/processor`.
+- `report.sh --print` from the release exits 0 and names the skill's commit.
+
+**Not checked:** either installer as root on `/srv/processor`.
 
 ## Open questions / risks
 

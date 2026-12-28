@@ -17,18 +17,19 @@ The rest of the runbook, by topic (#126): [PROVISIONING.md](PROVISIONING.md) (pr
 | File | Whose |
 |---|---|
 | `scripts/deploy.sh` | `deploying-releases`' core, installed. **Never edit it:** its sha256 marker is tested. Raise a change on gregoryfoster/skills; update it as [SKILLS.md § Refresh](SKILLS.md#refresh) says |
-| `scripts/deploy_hooks.sh` | ours: the settings, `post_build_check`, `verify` and `post_verify`. The contract is the skill's [hook-contract.md](../skills-vendor/gregoryfoster-skills/skills/deploying-releases/references/hook-contract.md) |
+| `scripts/deploy_hooks.sh` | ours: the settings, `build_extra`, `post_build_check`, `verify` and `post_verify`. The contract is the skill's [hook-contract.md](../skills-vendor/gregoryfoster-skills/skills/deploying-releases/references/hook-contract.md) |
 | `tests/deploy/` | the skill's harness (never edited) and unit rules, with our hooks' tests |
 
 ```
 /srv/processor/                      root:root, 755
-  releases/<build>/   git archive of one commit on origin/main, its own .venv (co-core
-                      from the co-pypi index, each file held to the lock's sha256);
+  releases/<build>/   git archive of one commit on origin/main, the patching skill it
+                      pins (#272), its own .venv (co-core from the co-pypi index, each
+                      file held to the lock's sha256);
                       REVISION written last; root's, a-w, a+rX
   live -> releases/<build>           processor.service, processor-drift.service
 ```
 
-- **`<build>` is the commit's 12-character short SHA.** `REVISION` holds it. A directory without `REVISION` is an interrupted build, and the next deploy rebuilds it. The `starting` record reports the build, from `REVISION` (`dev` outside a release).
+- **`<build>` is the commit's 12-character short SHA.** `REVISION` holds it. A directory without it is an interrupted build, and the next deploy rebuilds it. `starting` reports it (`dev` outside a release).
 - **Nothing done in a checkout reaches the unit.** Branches, uncommitted edits, `uv sync` and the skills hook's commits all stay in the checkout. `~/processor` stays the operator's clone, and `scripts/deploy.sh` builds from it.
 - **The venv:**
   - built by `exedev` with `uv sync --locked --no-dev --compile-bytecode --link-mode copy --python /usr/bin/python3.12`, inside the release, through the checkout's `scripts/co-pypi.sh` (#121). Copied, because uv's default hardlinks would share each file with uv's cache and every dev venv (CR 11);
@@ -36,7 +37,7 @@ The rest of the runbook, by topic (#126): [PROVISIONING.md](PROVISIONING.md) (pr
   - never synced at start: the unit runs the venv's own `processor` entry point;
   - on the system interpreter, because `processor` can't read anything under `/home`.
 - **Ownership:** root's, so neither `processor` nor `exedev` can change what runs without `sudo`, which journals it. The deploy takes `sudo` itself, and refuses while `/srv/processor` or `releases/` isn't root's.
-- There is no `dev` target (the smoke run is the rehearsal) and no database, so no migration step.
+- No `dev` target (the smoke run is the rehearsal), no database, no migration.
 
 ## Deploy a change: `scripts/deploy.sh`
 

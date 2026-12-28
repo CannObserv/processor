@@ -86,7 +86,7 @@ The record's contents are the skill's [reboot-and-record.md](../skills/patching-
 
 ### The patching units
 
-Root runs the patch-due check and the daily report **from the release** (#272). `ExecStart=` names each script and the knob through `/srv/processor/live`, so a deploy moves them all together. `build_extra` in `scripts/deploy_hooks.sh` adds the skill to each release, at the commit it pins. The unit files in `/etc/systemd/system` are the skill's installers', not `deploy/`'s:
+Root runs the patch-due check and the daily report **from the release** (#272). `ExecStart=` names each script and the knob through `/srv/processor/live`, so a deploy moves them all together. `build_extra` in `scripts/deploy_hooks.sh` adds the skill to each release, at the commit it pins, fetching that commit if the checkout lacks it. The unit files in `/etc/systemd/system` are the skill's installers', not `deploy/`'s:
 
 ```bash
 S=/srv/processor/live/skills-vendor/gregoryfoster-skills/skills/patching-hosts/scripts
@@ -97,7 +97,8 @@ sudo bash $S/install-report.sh --host co-processor --scripts-dir $S --config $K
 
 - **When to re-install:** when a deploy says so. Each one ends with both `--check`s, and journals `patching-hosts-<name> is not as <build>'s …` when a template, a key path or the report's time changed.
 - **A knob edit or a skills bump reaches the units only by a deploy.** The drift check alerts 8 h after a knob merge, or after a bump that changes a file they run (`UNIT_FILES` in `src/processor/drift.py`). Until the deploy the operator plans from `main`'s knob and the units read `live`'s. **Deploy before the next window** when a change moves a window, or how runs are recorded.
-- **A release built before #272 has no scripts.** After a rollback to one, both units fail until the next deploy, and the deploy says so.
+- **A release built before #272 has no scripts,** and an older skill may lack one. After a rollback to such a build the units fail until the next deploy, and the deploy says so. An installer from before 2026-12-27 has no `--scripts-dir`: the deploy then says the unit `cannot be checked`, and the unit runs on.
+- **Removing a unit** (below) also takes its name out of `post_verify`.
 - **Back to the checkout:** run its own copy of each installer, without `--scripts-dir`, with `--config /home/exedev/processor/.skills/patching-hosts`. Every deploy then says the units differ.
 
 ### The patch-due check
