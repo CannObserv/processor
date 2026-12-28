@@ -97,7 +97,8 @@ verify() { # <unit> <want>
   # One real command through the scratch bus and the production bucket, as the unit
   # runs: its user, environment, credentials (with their SetCredential= fallbacks:
   # #39 CR 1) and sandboxing, read from <want>'s own unit. systemd-run does not
-  # expand %d, so the credentials directory is spelled out.
+  # expand %d, so the credentials directory is spelled out. /dev/null: the core calls
+  # this in a loop that reads its units from stdin, which --pipe would hand on.
   smoke() {
     local key value out props=()
     while IFS='=' read -r key value; do
@@ -110,7 +111,7 @@ verify() { # <unit> <want>
     done < <(grep -E '^[A-Za-z]+=' "$dir/deploy/$unit")
     if out="$(sudo -n systemd-run --quiet --pipe --wait --collect --unit="$smoke_unit" \
       "${props[@]}" -p "WorkingDirectory=$dir" \
-      "$dir/.venv/bin/python" scripts/smoke_scratch_bus.py 2>&1)" &&
+      "$dir/.venv/bin/python" scripts/smoke_scratch_bus.py 2>&1 </dev/null)" &&
       [[ "$(jq -rR 'fromjson? | select(.result == "pass") | "\(.build) \(.child_containment)"' \
         <<<"$out" | tail -n 1)" == "$want required" ]]; then
       return 0
