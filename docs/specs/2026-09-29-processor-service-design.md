@@ -992,7 +992,7 @@ reclaim re-running (not re-publishing) the extraction.
     `ALIGN_ALGORITHM_VERSION` is 4 (cannobserv#938); `FEATURES_ALGORITHM_VERSION`
     stays 1.
     - **Offsets move.** Slices of 0.6 to 2.5 s beside every boundary are searched
-      for near the offsets already known there. Where 6 of the 12 agree, their
+      for near the offsets already known there. Where at least 6 of the 12 agree, their
       median replaces the windows' answer, a `measured` one included (method
       `fine`). Over 12 production recordings, cannobserv#938 found 232 settled
       offsets moved by more than 1 ms, 38 by more than 20 ms and 6 by more than
