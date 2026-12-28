@@ -307,6 +307,12 @@ def test_co_cores_reading_model_mirrors_the_schema() -> None:
     assert defaults == dict.fromkeys(OPTIONAL)
 
 
+def test_every_older_version_has_its_document() -> None:
+    # An algorithm version bump keeps the outgoing golden as alignment.v<n>.json, before
+    # it regenerates alignment.json. Version 1's was not kept (#233).
+    assert set(STORED) == set(range(2, ALIGN_ALGORITHM_VERSION))
+
+
 @pytest.mark.parametrize("version", STORED)
 def test_an_older_document_still_validates_and_reads(version: int) -> None:
     # Outputs are never deleted, so stored ones stay readable under the same schema.
