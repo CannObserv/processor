@@ -421,7 +421,7 @@ def test_a_document_with_steps_and_refusals_validates() -> None:
 
 
 def test_a_document_with_inherited_boundaries_validates() -> None:
-    # Noise beside a boundary stops its fine match, which settles any clean one.
+    # Noise beside a boundary stops its fine match, which would otherwise measure it.
     series, cut = _target()
 
     # b is short and wholly in the noise, between two neighbours that agree.
@@ -436,7 +436,7 @@ def test_a_document_with_inherited_boundaries_validates() -> None:
     }
     _validate(between, SCHEMA)
 
-    # b starts just before the cut, in noise, where a ends on sound that matches.
+    # Where a and b meet, before the cut, only a's side has sound that matches.
     shared = _aligned(_noisy(cut, 118.3, 120), ("a", 5, 118), ("b", 118, 145), ("e", 145, 235))
     assert _boundaries(shared) == {
         "a.start": FINE,
