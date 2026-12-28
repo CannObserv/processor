@@ -33,6 +33,12 @@ export UV_NO_EDITABLE=1
 SOURCE_DIRS=()
 IMPORT_MODULES=(processor.__main__ co_core lxml)
 
+# Root's patch-due check and daily report run the release's copy of the skill (#272),
+# from the submodule, which `git archive` leaves out: build_extra adds it.
+SKILLS=skills-vendor/gregoryfoster-skills
+PATCHING=$SKILLS/skills/patching-hosts/scripts
+REQUIRED_ARTIFACTS=("$PATCHING"/{patch-due,report,install-due,install-report}.sh)
+
 # The core's 120 s is short for a start whose GCS preflight retries.
 : "${PROCESSOR_DEPLOY_VERIFY_SECONDS:=300}"
 
@@ -50,6 +56,21 @@ HOST_CONFIGS=(
 ENABLE_NEW=(processor-drift.timer)
 
 # --- hooks -------------------------------------------------------------------
+
+# In the release: the patching skill, at the commit this build pins, never the one the
+# checkout is on. Its SKILL_COMMIT names that commit to the daily report.
+build_extra() {
+  local pin
+  pin="$(git -C "$SRC" rev-parse "$sha:$SKILLS")"
+  # An uninitialised submodule answers as this repo, which has no such commit either.
+  git -C "$SRC/$SKILLS" cat-file -e "$pin^{commit}" 2>/dev/null || {
+    note "this checkout has no skills commit $pin, which $build pins:" \
+      "git submodule update --init -- $SKILLS"
+    return 1
+  }
+  mkdir -p "$release/$SKILLS"
+  git -C "$SRC/$SKILLS" archive "$pin" skills/patching-hosts | tar -x -C "$release/$SKILLS"
+}
 
 # In the release, before the switch: uv installed the package, and did not link src/.
 post_build_check() {
@@ -127,15 +148,46 @@ verify() { # <unit> <want>
     "then consuming; the smoke run passed"
 }
 
-# After every deploy that exits 0. The core verifies only what it restarted: a deploy
-# of the build live already names, or of a unit nobody enabled, restarts nothing and
-# still says "live is on <build>". So say, journaled, when that is not what runs. A
-# non-zero return is a note, never a rollback.
+# After every deploy that exits 0: say, journaled, what the core does not. A non-zero
+# return is a note, never a rollback.
 post_verify() { # <target>
-  local VERIFY_SECONDS=0 # one look, no wait: a restarted service has just proved itself
-  verify_started_on processor.service "$build" || {
+  local rc=0
+
+  # The core verifies only what it restarted: a deploy of the build live already names,
+  # or of a unit nobody enabled, restarts nothing and still says "live is on <build>".
+  service_runs() {
+    local VERIFY_SECONDS=0 # one look, no wait: a restarted service has just proved itself
+    verify_started_on processor.service "$build" && return 0
     say "processor is NOT running $build, whatever live names. Restart and prove it:" \
       "scripts/deploy.sh --verify $build (a new host first: sudo systemctl enable --now processor)"
     return 1
   }
+
+  # Root's patching units (#272) are the skill's installers', not deploy/'s: a release may
+  # bring new templates, and only an install puts them in /etc. --check writes nothing. A
+  # difference in comments alone ([]) can wait (gregoryfoster/skills#849).
+  patching_units_match() {
+    local name out why rc=0 scripts="$ROOT/live/$PATCHING"
+    [[ -f "$scripts/install-due.sh" ]] || {
+      say "$build has no patching scripts (built before #272): root's patch-due check and" \
+        "daily report fail until a deploy brings them (docs/PATCHING.md § The patching units)"
+      return 1
+    }
+    for name in due report; do
+      out="$(sudo -n bash "$scripts/install-$name.sh" --host co-processor \
+        --scripts-dir "$scripts" --config "$ROOT/live/.skills/patching-hosts" --check \
+        2>&1 </dev/null)" && continue
+      why="$(jq -cR 'fromjson? | .directives // empty | with_entries(select(.value != []))' \
+        <<<"$out")" || why=""
+      [[ "$why" == "{}" ]] && continue
+      say "patching-hosts-$name is not as $build's install-$name.sh would have it:" \
+        "${why:-$out}. Re-install it: docs/PATCHING.md § The patching units"
+      rc=1
+    done
+    return "$rc"
+  }
+
+  service_runs || rc=1
+  patching_units_match || rc=1
+  return "$rc"
 }
