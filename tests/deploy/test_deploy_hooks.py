@@ -12,7 +12,11 @@ stubs over four of its commands:
 - a restart of ``processor.service`` writes the start records ``processor run`` logs, by
   invocation and pid, and ``journalctl`` filters them by both;
 - ``sudo systemd-run`` plays the smoke run;
-- ``uv sync`` records where it put the package, editable or not.
+- ``uv sync`` records where it put the package, editable or not;
+- ``sudo bash <installer>`` plays patching-hosts' two installers as root (#272).
+
+The harness leaves submodules out, so :class:`Skills` gives its world one: a skills
+repo of our own, pinned by a gitlink as the real one is.
 
 Failures of ours, each given a build: ``FAKE_UNCONTAINED_ON`` (starts with containment
 ``off``), ``FAKE_NEVER_CONSUMES_ON``, ``FAKE_SMOKE_FAIL_ON``, ``FAKE_SMOKE_UNCONTAINED_ON``.
@@ -43,6 +47,7 @@ DRIFT_UNITS = ("processor-drift.service", "processor-drift.timer")
 # Over the harness's own, each kept beside it as harness-<name>.
 SUDO = r"""#!/usr/bin/env bash
 if [[ "$1 $2" == "-n systemd-run" ]]; then shift; exec "$@"; fi
+if [[ "$1 $2" == "-n bash" ]]; then echo "sudo ${*:2}" >>"$FAKE_LOG"; shift; exec "$@"; fi
 exec "$FAKE_STUBS/harness-sudo" "$@"
 """
 
@@ -112,6 +117,72 @@ exec "$FAKE_STUBS/harness-fake-python" "$@"
 """
 
 
+SKILLS = "skills-vendor/gregoryfoster-skills"
+SCRIPTS = "skills/patching-hosts/scripts"
+
+# --check as the skill's own gives it: JSON, and 1 when a unit would change.
+INSTALLER = r"""#!/usr/bin/env bash
+unit="patching-hosts-$(basename "$0" .sh | sed s/install-//).service"
+read -r -t 0.1 line && { echo "installer: read stdin: $line" >&2; exit 1; }
+[[ -z "${FAKE_CHECK_REFUSES:-}" ]] || { echo "ERROR no line for co-processor" >&2; exit 2; }
+if [[ " ${FAKE_UNITS_DIFFER:-} " == *" $unit "* ]]; then
+  echo "{\"changed\": [\"$unit\"], \"directives\": {\"$unit\": [\"Service.ExecStart\"]}}"
+  exit 1
+fi
+if [[ " ${FAKE_COMMENTS_DIFFER:-} " == *" $unit "* ]]; then
+  echo "{\"changed\": [\"$unit\"], \"directives\": {\"$unit\": []}}"
+  exit 1
+fi
+echo '{"changed": [], "directives": {}}'
+"""
+
+
+class Skills:
+    """The world's skills submodule: an origin, and the checkout's copy at the pin."""
+
+    def __init__(self, h) -> None:
+        self.h = h
+        self.origin = h.tmp / "skills"
+        deploy_harness.git(h.tmp, "init", "-q", "-b", "main", str(self.origin))
+        self.checkout = h.checkout / SKILLS
+        self.pin = self.commit(
+            {
+                f"{SCRIPTS}/SKILL_COMMIT": "$Format:%H$\n",
+                f"{SCRIPTS}/.gitattributes": "SKILL_COMMIT export-subst\n",
+                f"{SCRIPTS}/patch-due.sh": "echo one\n",
+                f"{SCRIPTS}/report.sh": "echo report\n",
+                f"{SCRIPTS}/install-due.sh": INSTALLER,
+                f"{SCRIPTS}/install-report.sh": INSTALLER,
+                "skills/other/SKILL.md": "never in a release\n",
+            }
+        )
+        self.checkout.parent.mkdir(exist_ok=True)
+        if self.checkout.exists():
+            self.checkout.rmdir()
+        deploy_harness.git(h.tmp, "clone", "-q", str(self.origin), str(self.checkout))
+        h.main.append(h._commit(h.checkout, "harness: the skills submodule", push=True))
+
+    def commit(self, files: dict[str, str]) -> str:
+        for rel, body in files.items():
+            path = self.origin / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        return self.h._commit(self.origin, "skills", push=False)
+
+    def bump(self, files: dict[str, str]) -> str:
+        """A new skills commit, pinned by a push to main. The checkout's copy stays
+        where it was, as after a ``git pull``."""
+        self.pin = self.commit(files)
+        self.h.push()  # makes the pusher, at main
+        pusher = self.h.tmp / "pusher"
+        deploy_harness.git(pusher, "update-index", "--cacheinfo", f"160000,{self.pin},{SKILLS}")
+        author = ("-c", "user.email=harness@example.com", "-c", "user.name=harness")
+        deploy_harness.git(pusher, *author, "commit", "-q", "-m", "harness: a skills bump")
+        deploy_harness.git(pusher, "push", "-q", "origin", "main")
+        self.h.main.append(deploy_harness.git(pusher, "rev-parse", "HEAD"))
+        return self.pin
+
+
 def _load():
     """By path, so no package layout under tests/ is assumed."""
     spec = importlib.util.spec_from_file_location("deploy_harness", HARNESS)
@@ -137,6 +208,7 @@ def harness(tmp_path):
         h.stub(name, body)
     h.stub("systemd-run", SYSTEMD_RUN)
     (h.state / "journal").touch()
+    h.skills = Skills(h)
     yield h
     h.cleanup()
 
@@ -374,6 +446,175 @@ class TestTheBuild:
 
     def test_the_import_probe_loads_what_the_service_does(self):
         assert sourced('echo "${IMPORT_MODULES[*]}"') == "processor.__main__ co_core lxml"
+
+
+class TestThePatchingScripts:
+    """Root's patch-due check and daily report run the release's copy of the skill (#272).
+    ``git archive`` leaves a submodule out, so ``build_extra`` adds it at the pin."""
+
+    def test_the_release_carries_the_skill_at_its_pin(self, harness):
+        deployed(harness)
+        pin = harness.skills.bump({f"{SCRIPTS}/patch-due.sh": "echo two\n"})
+        # The pull that brought the bump leaves the checkout's own copy behind.
+        assert (harness.skills.checkout / SCRIPTS / "patch-due.sh").read_text() == "echo one\n"
+        result = harness.deploy()
+        assert result.returncode == 0, result.stdout + result.stderr
+        scripts = harness.root / "live" / SKILLS / SCRIPTS
+        assert (scripts / "patch-due.sh").read_text() == "echo two\n"
+        assert (scripts / "SKILL_COMMIT").read_text().strip() == pin, "the report names it"
+
+    def test_nothing_else_of_the_submodule_ships(self, harness):
+        deployed(harness)
+        vendor = harness.root / "live" / SKILLS / "skills"
+        assert [p.name for p in vendor.iterdir()] == ["patching-hosts"]
+
+    def _bump_unseen(self, harness) -> str:
+        """A bump git's on-demand fetch doesn't bring the checkout: it brings none when
+        another worktree fetched origin first (CR 2)."""
+        deploy_harness.git(harness.checkout, "config", "fetch.recurseSubmodules", "false")
+        return harness.skills.bump({f"{SCRIPTS}/patch-due.sh": "echo two\n"})
+
+    def test_the_deploy_fetches_a_pin_the_checkout_lacks(self, harness):
+        deployed(harness)
+        before = deploy_harness.git(harness.skills.checkout, "rev-parse", "HEAD")
+        self._bump_unseen(harness)
+        result = harness.deploy()
+        assert result.returncode == 0, result.stdout + result.stderr
+        script = harness.root / "live" / SKILLS / SCRIPTS / "patch-due.sh"
+        assert script.read_text() == "echo two\n"
+        after = deploy_harness.git(harness.skills.checkout, "rev-parse", "HEAD")
+        assert after == before, "fetched, never checked out"
+
+    def test_a_pin_its_origin_does_not_have_is_refused_before_the_switch(self, harness):
+        old = deployed(harness)
+        pin = self._bump_unseen(harness)
+        harness.skills.origin.rename(harness.tmp / "gone")
+        result = harness.deploy()
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"cannot fetch skills commit {pin}" in result.stderr
+        assert "nothing switched" in result.stderr
+        assert harness.target("live") == f"releases/{old}"
+
+    def test_an_uninitialised_submodule_is_refused_and_the_remedy_works(self, harness):
+        old = deployed(harness)
+        checkout = harness.skills.checkout
+        subprocess.run(["rm", "-rf", "--", str(checkout)], check=True)
+        checkout.mkdir()
+        self._bump_unseen(harness)
+        result = harness.deploy()
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"git submodule update --init -- {SKILLS}" in result.stderr
+        assert "nothing switched" in result.stderr
+        assert harness.target("live") == f"releases/{old}"
+        # The remedy, from a checkout still behind main: it brings HEAD's pin, not the build's.
+        deploy_harness.git(harness.checkout, "submodule", "init", "--", SKILLS)
+        url = f"submodule.{SKILLS}.url"
+        deploy_harness.git(harness.checkout, "config", url, str(harness.skills.origin))
+        file_ok = ("-c", "protocol.file.allow=always")
+        deploy_harness.git(
+            harness.checkout, *file_ok, "submodule", "update", "--init", "--", SKILLS
+        )
+        assert harness.deploy().returncode == 0
+
+    @pytest.mark.parametrize("name", ["patch-due", "report", "install-due", "install-report"])
+    def test_a_skill_without_a_units_script_deploys_and_says_so(self, harness, name):
+        """A rollback to a build whose pin is older than a script must not be refused for
+        it (CR 1): the service matters more than its monitoring."""
+        (harness.skills.origin / SCRIPTS / f"{name}.sh").unlink()
+        harness.skills.bump({"skills/other/SKILL.md": "moved\n"})
+        result = harness.deploy()
+        assert result.returncode == 0, result.stdout + result.stderr
+        (said,) = [s for s in journaled(harness) if "patching" in s]
+        assert f"no {name}.sh" in said and "fail until" in said
+
+
+class TestTheInstalledPatchingUnits:
+    """``--check``, after every deploy: a release may bring new templates, and only an
+    install puts them in /etc. A note; the units keep running meanwhile."""
+
+    UNITS = ("patching-hosts-due.service", "patching-hosts-report.service")
+
+    def test_both_installers_check_through_live(self, harness):
+        result = harness.deploy()
+        assert result.returncode == 0
+        live = harness.root / "live"
+        scripts = f"{live}/{SKILLS}/{SCRIPTS}"
+        assert [c for c in harness.calls() if c.startswith("sudo bash")] == [
+            f"sudo bash {scripts}/install-{name}.sh --host co-processor"
+            f" --scripts-dir {scripts} --config {live}/.skills/patching-hosts --check"
+            for name in ("due", "report")
+        ]
+        assert "patching" not in "\n".join(journaled(harness))
+
+    @pytest.mark.parametrize("unit", UNITS)
+    def test_one_that_would_change_is_named_with_the_remedy(self, harness, unit):
+        result = harness.deploy(FAKE_UNITS_DIFFER=unit)
+        assert result.returncode == 0, "a note, never a rollback"
+        (said,) = [s for s in journaled(harness) if unit in s]
+        assert "Service.ExecStart" in said and "docs/PATCHING.md" in said
+        name = unit.removeprefix("patching-hosts-").removesuffix(".service")
+        assert f"install-{name}.sh" in said
+
+    def test_a_comment_alone_can_wait(self, harness):
+        """The skill's own word for it (gregoryfoster/skills#849)."""
+        assert harness.deploy(FAKE_COMMENTS_DIFFER=" ".join(self.UNITS)).returncode == 0
+        assert "patching" not in "\n".join(journaled(harness))
+
+    def test_a_check_that_could_not_run_says_why(self, harness):
+        assert harness.deploy(FAKE_CHECK_REFUSES="1").returncode == 0
+        said = [s for s in journaled(harness) if "ERROR no line for co-processor" in s]
+        assert len(said) == 2
+        # An installer older than --scripts-dir refuses the re-install too (CR 4).
+        assert all("cannot be checked" in s and "Re-install" not in s for s in said)
+
+    def test_a_release_from_before_this_says_the_units_are_broken(self, harness):
+        """A rollback to a release already built has no scripts for root's units."""
+        build = deployed(harness)
+        vendor = harness.root / "releases" / build / SKILLS
+        for path in (vendor.parent, vendor, *vendor.rglob("*")):
+            path.chmod(0o755)
+        subprocess.run(["rm", "-rf", "--", str(vendor / "skills")], check=True)
+        assert harness.deploy().returncode == 0
+        (said,) = [s for s in journaled(harness) if "patching" in s]
+        assert build in said and "fail until" in said
+        assert not [c for c in harness.calls() if c.startswith("sudo bash")]
+
+    def test_both_are_checked_when_the_service_is_down_too(self, harness):
+        deployed(harness)
+        (harness.state / f"{SERVICE}.active").write_text("failed\n")
+        assert harness.deploy(FAKE_UNITS_DIFFER=self.UNITS[1]).returncode == 0
+        said = "\n".join(journaled(harness))
+        assert "processor is NOT running" in said and self.UNITS[1] in said
+
+    def test_the_pinned_skills_installers_take_the_same_options(self, tmp_path):
+        """The real ones, installing under a root of their own: a bump that renames an
+        option the hook gives them fails here, not on the host."""
+        live = tmp_path / "live"
+        archive = subprocess.run(
+            ["git", "-C", str(REPO / SKILLS), "archive", "HEAD", "skills/patching-hosts"],
+            check=True, capture_output=True,
+        )  # fmt: skip
+        vendor = tmp_path / "releases" / "one" / SKILLS
+        vendor.mkdir(parents=True)
+        subprocess.run(["tar", "-x", "-C", str(vendor)], input=archive.stdout, check=True)
+        knob = tmp_path / "releases" / "one" / ".skills" / "patching-hosts"
+        knob.parent.mkdir()
+        knob.write_text((REPO / ".skills" / "patching-hosts").read_text())
+        live.symlink_to("releases/one")
+        scripts, host = live / SKILLS / SCRIPTS, tmp_path / "host"
+        host.mkdir()
+        for name in ("due", "report"):
+            command = [
+                "bash", f"{scripts}/install-{name}.sh", "--host", "co-processor",
+                "--scripts-dir", str(scripts), "--config", f"{live}/.skills/patching-hosts",
+                "--root", str(host),
+            ]  # fmt: skip
+            for extra, changed in (([], 2), (["--check"], 0)):
+                ran = subprocess.run([*command, *extra], capture_output=True, text=True)
+                assert ran.returncode == 0, ran.stderr
+                assert len(json.loads(ran.stdout)["changed"]) == changed
+            unit = host / "etc/systemd/system" / f"patching-hosts-{name}.service"
+            assert f"ExecStart=/bin/bash {scripts}/" in unit.read_text(), "through live"
 
 
 class TestTheDriftUnits:

@@ -286,7 +286,7 @@ def test_a_store_preflight_failure_exits_1_inside_the_units_restart_budget(
 
 def test_patching_is_no_command(capsys) -> None:
     """#113's check retired onto patching-hosts' shared patch-due check (#199): the
-    skill's unit runs it, as root, from the main checkout, so no release carries one."""
+    skill's own script is what root runs, from the release since #272."""
     with pytest.raises(SystemExit) as exc:
         main(["patching"])
     assert exc.value.code == 2

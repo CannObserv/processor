@@ -84,6 +84,23 @@ The record's contents are the skill's [reboot-and-record.md](../skills/patching-
 - **Ubuntu Pro / ESM:** Pro isn't attached, and 25 esm-apps updates were visible on 2026-10-26.
 - **Language:** `/srv/processor/live/uv.lock`, its OSV advisory count, owner `self`. That §7 asks for the owning repo's update mechanism; here that is `audit.yml`, report-only ([§ The lock audit](DEPENDENCIES.md#the-lock-audit)). Dependabot's version updates cover Actions only, never `uv.lock`, and its security updates, resolving through the co-pypi index since #121, are landed by hand ([§ CI pins and Dependabot](DEPENDENCIES.md#ci-pins-and-dependabot)). A count above 0 goes to that section's "Where a finding goes" and is linked from the record. A tree listed as not audited, or the class in `not_read`, is recorded as no read, never as 0.
 
+### The patching units
+
+Root runs the patch-due check and the daily report **from the release** (#272). `ExecStart=` names each script and the knob through `/srv/processor/live`, so a deploy moves them all together. `build_extra` in `scripts/deploy_hooks.sh` adds the skill to each release, at the commit it pins, fetching that commit if the checkout lacks it. The unit files in `/etc/systemd/system` are the skill's installers', not `deploy/`'s:
+
+```bash
+S=/srv/processor/live/skills-vendor/gregoryfoster-skills/skills/patching-hosts/scripts
+K=/srv/processor/live/.skills/patching-hosts
+sudo bash $S/install-due.sh --host co-processor --scripts-dir $S --config $K      # [--check]: writes nothing, exits 1 on a difference
+sudo bash $S/install-report.sh --host co-processor --scripts-dir $S --config $K
+```
+
+- **When to re-install:** when a deploy says so. Each one ends with both `--check`s, and journals `patching-hosts-<name> is not as <build>'s …` when a template, a key path or the report's time changed.
+- **A knob edit or a skills bump reaches the units only by a deploy.** The drift check alerts 8 h after a knob merge, or after a bump that changes a file they run (`UNIT_FILES` in `src/processor/drift.py`). Until the deploy the operator plans from `main`'s knob and the units read `live`'s. **Deploy before the next window** when a change moves a window, or how runs are recorded.
+- **A release built before #272 has no scripts,** and an older skill may lack one. After a rollback to such a build the units fail until the next deploy, and the deploy says so. An installer from before 2026-12-27 has no `--scripts-dir`: the deploy then says the unit `cannot be checked`, and the unit runs on.
+- **Removing a unit** (below) also takes its name out of `post_verify`.
+- **Back to the checkout:** run its own copy of each installer, without `--scripts-dir`, with `--config /home/exedev/processor/.skills/patching-hosts`. Every deploy then says the units differ.
+
 ### The patch-due check
 
 **patching-hosts' own** (#199, gregoryfoster/skills#625; the skill's [due.md](../skills/patching-hosts/references/due.md) is the procedure). `patching-hosts-due.service`, hourly at `:00:30` as root, reads the cadence from the host's own run history (`probe.sh --cadence-only`: the knob, the `/var/backups/patching-hosts-*` run directories and the markers; no apt), so a run counts whoever ran it, the operator included. It checks in to Status's `co-processor-patching` (`01M6RKA237BX5MMWH0CM4V599E`, tenant `co-processor`, status#95; interval 3600, grace 5400, renotify 86400) and never starts a run. It replaced `processor patching` (#113), which counted only a record comment, and was off from #168.
@@ -101,14 +118,12 @@ The record's contents are the skill's [reboot-and-record.md](../skills/patching-
 - **A closed window with nothing on record** takes one full reading (the lists refreshed into a temp dir, about 12 s). A quiet week writes the report's quiet marker and reads `ok`; anything owed reads `missed` from 00:00:30Z the day after the due window closes: Wed after a Tuesday, Sat after a Friday. A window that opens within 6 days of a run is never due, so never `missed`. Each window is read once (`/var/lib/patching-hosts-due/settled`).
 - **The knob line** is `patch-due 01M6RKA237BX5MMWH0CM4V599E`: the key file and the URL are the skill's defaults.
 - **The key** is `/etc/patching-hosts/status-checkin.key`, root's, `0600`: a copy of the tenant's `/etc/processor/status-checkin.key` ([PROVISIONING.md § `/etc/processor/`](PROVISIONING.md#etcprocessor)), installed by the owner. The unit loads it by `LoadCredential=`; nothing here reads it, and `install-due.sh` prints `key_file_ok`.
-- **The units** are `install-due.sh`'s, not `deploy/`'s, and § The daily report's rules hold for them: install from `/home/exedev/processor` with absolute paths, never from a worktree; root runs the main checkout's skill; after a skills bump, `git submodule update`, then the install with `--check`. A knob edit reaches the next tick. Only the key path is pinned into the unit: changing it is a re-install.
+- **The unit** is installed, and re-installed, as [§ The patching units](#the-patching-units) says.
 - **A disabled monitor still pages on an alert** (status#95: `enabled: false` stops only its `missing` sweep), so `--print` reads `ok` before the first check-in. An `ok` after an alert sends Status's own `cleared` notice.
 
 ```bash
-S=/home/exedev/processor/skills-vendor/gregoryfoster-skills/skills/patching-hosts/scripts
-K=/home/exedev/processor/.skills/patching-hosts
+# S and K: § The patching units
 sudo install -m 0600 -o root -g root /etc/processor/status-checkin.key /etc/patching-hosts/status-checkin.key   # once: file to file
-sudo bash $S/install-due.sh --host co-processor --config $K            # [--check]; key_file_ok: true
 sudo bash $S/patch-due.sh --host co-processor --config $K --print      # sends nothing
 sudo systemctl start patching-hosts-due.service                        # blocks; the journal: checked in ok (…): HTTP 202
 sudo systemctl enable --now patching-hosts-due.timer                   # once Status has enabled the monitor
@@ -128,15 +143,10 @@ Read a run with `journalctl -u patching-hosts-due.service -n 5 -o cat`. Without 
 
 The operator plans a host only on an inventory reading under 36 h old (#168). The knob's `report` line names the VM, the service and the key file; the skill's [report.md](../skills/patching-hosts/references/report.md) is the procedure. Here:
 
-- **The units,** `patching-hosts-report.{service,timer}` in `/etc/systemd/system`, are `install-report.sh`'s, not `deploy/`'s: `deploy.sh` never installs or compares them. The service is a root `oneshot`. The timer fires at the knob's `at 11:40` UTC, plus a fixed offset under 5 min (#181): 20 min before the operator's 12:00Z launch.
+- **The unit** is a root `oneshot`, installed as [§ The patching units](#the-patching-units) says. The timer fires at the knob's `at 11:40` UTC, plus a fixed offset under 5 min (#181): 20 min before the operator's 12:00Z launch.
 - **The key** is root's, `0600`, installed by the owner. Nothing here creates, reads or prints it: `sudo test -s /etc/patching-hosts/inventory-key` is the one check.
-- **Root runs the main checkout's skill daily.** `ExecStart=` pins the real path of the `report.sh` that ran the install, and `--config` the knob. So install from `/home/exedev/processor`, with absolute paths, never from a worktree. `exedev` has sudo already, so this adds no privilege. But an edit to `skills-vendor/` in that checkout becomes code that root runs.
-- **A skills bump reaches root only through the submodule.** `submodule.recurse` is unset, so the pull leaves `skills-vendor/` on the old commit. After a bump: `git submodule update -- skills-vendor/gregoryfoster-skills`, then the install with `--check`. That writes nothing and exits 1 when a unit would change (its template, the key path, or the paths it pins): re-run the install. Its 0 says nothing about `report.sh`'s bytes, only its path.
-- **One copy of the knob.** The reporter and the patch-due check read the main checkout's, which moves at the merge. No release reads it (#199), so a knob change needs no deploy.
 
 ```bash
-S=/home/exedev/processor/skills-vendor/gregoryfoster-skills/skills/patching-hosts/scripts
-sudo bash $S/install-report.sh --host co-processor --config /home/exedev/processor/.skills/patching-hosts   # [--check]
 sudo systemctl start patching-hosts-report.service   # blocks; exit 0 is a 201 (or 200, the same bytes)
 journalctl -u patching-hosts-report.service -n 20 --no-pager
 sudo systemctl enable --now patching-hosts-report.timer

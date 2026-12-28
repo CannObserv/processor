@@ -80,14 +80,14 @@ uv run pytest                            # tests
 uv run pytest -m integration             # bus tests
 uv run ruff check . && uv run ruff format --check .
 bash scripts/shellcheck.sh               # our shell scripts, as CI's lint step
-scripts/deploy.sh [<build>]              # ship: CI green, build, switch, verify (as exedev)
+scripts/deploy.sh [<build>]              # CI green, build, switch, verify (as exedev)
 ```
 
 ## Conventions
 
 **Commit messages:** `#<number> <type>: <description>` (or `<type>: <description>` without an issue). Types: feat, fix, refactor, docs, test, chore. **Ship** with `shipping-work`: `merge_mode` `pr`, `pr_merge` `on-green`, and its deploy is `scripts/deploy.sh` (`deploy_command`). What runs is `/srv/processor/live/REVISION`.
 
-**Workflow:** every change is issue → branch → PR; never commit to `main` directly. Branch in a worktree (`using-git-worktrees`), not by switching this checkout: deploys and the skills hook run from it. Provisioning a worktree (venv, submodules): [docs/SKILLS.md](docs/SKILLS.md#worktrees). A ship merges on green CI and pulls here; else `gh pr merge <n> --merge`, `git pull --ff-only` ([docs/SKILLS.md](docs/SKILLS.md#merging-under-pr)); deploy only if the merge touched `src/`, `deploy/`, `scripts/deploy.sh`, `scripts/deploy_hooks.sh`, `pyproject.toml` or `uv.lock` (the drift check alerts 8 h after such a merge).
+**Workflow:** every change is issue → branch → PR; never commit to `main` directly. Branch in a worktree (`using-git-worktrees`), not by switching this checkout: deploys and the skills hook run from it. Provisioning a worktree (venv, submodules): [docs/SKILLS.md](docs/SKILLS.md#worktrees). A ship merges on green CI and pulls here; else `gh pr merge <n> --merge`, `git pull --ff-only` ([docs/SKILLS.md](docs/SKILLS.md#merging-under-pr)); deploy only if the merge touched `src/`, `deploy/`, `scripts/deploy.sh`, `scripts/deploy_hooks.sh`, `pyproject.toml`, `uv.lock` or `.skills/patching-hosts`, or a skills bump changed what root's units run (the drift check alerts after 8 h).
 
 **Logging:** structured JSON, one record per line, cohort four-key floor: `timestamp` (ISO 8601 UTC), `level`, `logger`, `message`. Every command outcome logs `command_id`, `info_source_id`, reason, timings and the command's digests (fields: spec §4).
 
@@ -99,14 +99,14 @@ scripts/deploy.sh [<build>]              # ship: CI green, build, switch, verify
 
 - [docs/specs/2026-09-29-processor-service-design.md](docs/specs/2026-09-29-processor-service-design.md) — the spec: decisions, grants, runtime, failure table, versioning, cutover, testing, contract quick reference
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — releases and `scripts/deploy.sh`, the CI gate, rollback, operate
-- [docs/PATCHING.md](docs/PATCHING.md) — patching (posture, window, the run, the patch-due check), Node.js
+- [docs/PATCHING.md](docs/PATCHING.md) — patching (posture, window, run, patch-due check), Node.js
 - [docs/PROVISIONING.md](docs/PROVISIONING.md) — prerequisites, the broker credential, GCP, `/etc/processor/` and `processor_cli`, containment, install
 - [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) — CI pins and Dependabot, shell lint, the lock audit, co-core bumps, extraction dependencies, TLS trust
-- [docs/MONITORING.md](docs/MONITORING.md) — the drift check, liveness, the disk GC, memory (no earlyoom)
-- [docs/NETWORK.md](docs/NETWORK.md) — Tailscale DNS, tailscaled at boot, the relayed broker path, tailnet flaps
+- [docs/MONITORING.md](docs/MONITORING.md) — drift check, liveness, disk GC, memory (no earlyoom)
+- [docs/NETWORK.md](docs/NETWORK.md) — Tailscale DNS, tailscaled at boot, relayed broker path, tailnet flaps
 - [docs/plans/](docs/plans/) — implementation plans
-- [docs/SKILLS.md](docs/SKILLS.md) — vendored agent skills: inventory, overrides (none), the refresh hook, worktrees
-- [docs/SOCRATICODE.md](docs/SOCRATICODE.md) — semantic search: tools, the shared store, link stubs, the pin, the memory decision
+- [docs/SKILLS.md](docs/SKILLS.md) — vendored skills: inventory, refresh hook, worktrees
+- [docs/SOCRATICODE.md](docs/SOCRATICODE.md) — semantic search: tools, shared store, link stubs, pin, memory
 
 <!-- BEGIN socraticode-policy -->
 ## Code Exploration Policy

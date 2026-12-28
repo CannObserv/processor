@@ -17,18 +17,19 @@ The rest of the runbook, by topic (#126): [PROVISIONING.md](PROVISIONING.md) (pr
 | File | Whose |
 |---|---|
 | `scripts/deploy.sh` | `deploying-releases`' core, installed. **Never edit it:** its sha256 marker is tested. Raise a change on gregoryfoster/skills; update it as [SKILLS.md § Refresh](SKILLS.md#refresh) says |
-| `scripts/deploy_hooks.sh` | ours: the settings, `post_build_check`, `verify` and `post_verify`. The contract is the skill's [hook-contract.md](../skills-vendor/gregoryfoster-skills/skills/deploying-releases/references/hook-contract.md) |
+| `scripts/deploy_hooks.sh` | ours: the settings, `build_extra`, `post_build_check`, `verify` and `post_verify`. The contract is the skill's [hook-contract.md](../skills-vendor/gregoryfoster-skills/skills/deploying-releases/references/hook-contract.md) |
 | `tests/deploy/` | the skill's harness (never edited) and unit rules, with our hooks' tests |
 
 ```
 /srv/processor/                      root:root, 755
-  releases/<build>/   git archive of one commit on origin/main, its own .venv (co-core
-                      from the co-pypi index, each file held to the lock's sha256);
+  releases/<build>/   git archive of one commit on origin/main, the patching skill it
+                      pins (#272), its own .venv (co-core from the co-pypi index, each
+                      file held to the lock's sha256);
                       REVISION written last; root's, a-w, a+rX
   live -> releases/<build>           processor.service, processor-drift.service
 ```
 
-- **`<build>` is the commit's 12-character short SHA.** `REVISION` holds it. A directory without `REVISION` is an interrupted build, and the next deploy rebuilds it. The `starting` record reports the build, from `REVISION` (`dev` outside a release).
+- **`<build>` is the commit's 12-character short SHA.** `REVISION` holds it. A directory without it is an interrupted build, and the next deploy rebuilds it. `starting` reports it (`dev` outside a release).
 - **Nothing done in a checkout reaches the unit.** Branches, uncommitted edits, `uv sync` and the skills hook's commits all stay in the checkout. `~/processor` stays the operator's clone, and `scripts/deploy.sh` builds from it.
 - **The venv:**
   - built by `exedev` with `uv sync --locked --no-dev --compile-bytecode --link-mode copy --python /usr/bin/python3.12`, inside the release, through the checkout's `scripts/co-pypi.sh` (#121). Copied, because uv's default hardlinks would share each file with uv's cache and every dev venv (CR 11);
@@ -36,7 +37,7 @@ The rest of the runbook, by topic (#126): [PROVISIONING.md](PROVISIONING.md) (pr
   - never synced at start: the unit runs the venv's own `processor` entry point;
   - on the system interpreter, because `processor` can't read anything under `/home`.
 - **Ownership:** root's, so neither `processor` nor `exedev` can change what runs without `sudo`, which journals it. The deploy takes `sudo` itself, and refuses while `/srv/processor` or `releases/` isn't root's.
-- There is no `dev` target (the smoke run is the rehearsal) and no database, so no migration step.
+- No `dev` target (the smoke run is the rehearsal), no database, no migration.
 
 ## Deploy a change: `scripts/deploy.sh`
 
@@ -54,7 +55,7 @@ journalctl -t processor-deploy -n 20     # "live -> <build> …", "processor run
 
 **The journal holds the verdict** (`-t processor-deploy`, #93). **The proof is our hook's line,** `processor runs <build>: pid <N> logged starting (child_containment required), then consuming; the smoke run passed`. The core's `live is on <build>` alone proves nothing: a redeploy of the build `live` already names restarts nothing, and says it too. `processor is NOT running <build>` then follows if another build runs, or none (`post_verify`). A `live -> <build>` with no proof after it was never verified: a rollback (`live rolled back after <build> failed` / `… NOT answering`), an interrupt (below), or a SIGKILL, which leaves nothing. Before #273 one line, `live is on <build>: pid <N> …`, held both; before #93 only the switch was journaled.
 
-A merge that changes nothing under `src/`, `deploy/`, `scripts/deploy.sh`, `scripts/deploy_hooks.sh`, `pyproject.toml` or `uv.lock` needs no deploy. Nor does the patching knob alone: the report and the patch-due check read the main checkout's (#199, PATCHING.md § The daily report). That list is `RUNTIME_DIRS` and `RUNTIME_FILES` in `src/processor/drift.py`, and the drift check alerts on it (MONITORING.md § The drift check).
+A merge that changes nothing under `src/`, `deploy/`, `scripts/deploy.sh`, `scripts/deploy_hooks.sh`, `pyproject.toml`, `uv.lock` or `.skills/patching-hosts`, with no skills bump that changes what root's patching units run, needs no deploy. That list is `RUNTIME_*` and `UNIT_FILES` in `src/processor/drift.py`. After a bump, the next drift check says `none that runs`, or starts the clock (MONITORING.md § The drift check).
 
 **In order:**
 0. **Ask CI** whether the commit passed (§ The CI gate). A refusal builds nothing.
@@ -128,6 +129,7 @@ A stop mid-reclaim finishes the command in hand and leaves the rest pending. A c
 ## Rollback
 
 - **A failed deploy** switches back by itself (exit 1). `scripts/deploy.sh <old build>` rolls back on purpose; the old release still exists among those kept, so nothing is rebuilt. Today's hooks verify it, whichever build it is. It is gated on the old build's CI like any deploy; if GitHub can't answer, add `--skip-ci` (§ The CI gate).
+- **Past #272**: root's patching units fail until the next deploy (PATCHING.md § The patching units).
 - **Past #273**, to the old script: `sudo chown -hR exedev:exedev /srv/processor`, then `scripts/deploy.sh <old build>` from a worktree at a commit before #273; `chown` it back to root before the next core deploy. A build from before it needs none of that: the shared core deploys it.
 - **Past #121**, to a build no longer kept: this `deploy.sh` refuses its lock, which resolves co-core from `./.wheelhouse`. A kept release is reused and needs nothing. For one that isn't kept, run that commit's own `scripts/deploy.sh` from a worktree at it: `git worktree add ../processor-<build> <build>`, then `ln -s ~/processor/.wheelhouse ../processor-<build>/.wheelhouse`, then the `chown` above, then `../processor-<build>/scripts/deploy.sh <build>`. Its `deploy.sh` checks the wheelhouse against its own table. `~/processor/.wheelhouse/` stays on the host for this; `scripts/build_wheelhouse.sh` is in that commit. Not exercised.
 - **Past #87**, to a build no longer kept: the rebuild is refused, since the old `pyproject.toml` pins no wheelhouse digest. Roll back to a kept release instead.
