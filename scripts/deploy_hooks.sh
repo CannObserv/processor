@@ -126,3 +126,16 @@ verify() { # <unit> <want>
   say "processor runs $want: pid $pid logged starting (child_containment required)," \
     "then consuming; the smoke run passed"
 }
+
+# After every deploy that exits 0. The core verifies only what it restarted: a deploy
+# of the build live already names, or of a unit nobody enabled, restarts nothing and
+# still says "live is on <build>". So say, journaled, when that is not what runs. A
+# non-zero return is a note, never a rollback.
+post_verify() { # <target>
+  local VERIFY_SECONDS=0 # one look, no wait: a restarted service has just proved itself
+  verify_started_on processor.service "$build" || {
+    say "processor is NOT running $build, whatever live names. Restart and prove it:" \
+      "scripts/deploy.sh --verify $build (a new host first: sudo systemctl enable --now processor)"
+    return 1
+  }
+}

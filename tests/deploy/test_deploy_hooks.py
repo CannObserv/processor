@@ -85,6 +85,7 @@ SYSTEMD_RUN = r"""#!/usr/bin/env bash
 echo "systemd-run $*" >>"$FAKE_LOG"
 for arg in "$@"; do [[ "$arg" == WorkingDirectory=* ]] && dir="${arg#*=}"; done
 build="$(cat "$dir/REVISION")" || exit 200
+read -r -t 0.1 line && { echo "smoke: read the core's stdin: $line" >&2; exit 1; }
 [[ "$build" == "${FAKE_SMOKE_FAIL_ON:-none}" ]] && { echo "smoke: boom" >&2; exit 1; }
 mode=required
 [[ "$build" == "${FAKE_SMOKE_UNCONTAINED_ON:-none}" ]] && mode=off
@@ -281,6 +282,15 @@ class TestTheSmokeRun:
         assert "%d" not in run
         assert run.endswith("scripts/smoke_scratch_bus.py")
 
+    def test_it_never_reads_the_cores_unit_list(self, harness):
+        """The core calls verify in a loop that reads the units from stdin, which
+        ``systemd-run --pipe`` would hand on, and the units after ours would be lost.
+        Ours sorts last today, so the order is reversed here."""
+        harness.stub("sort", '#!/usr/bin/env bash\nexec /usr/bin/sort -r "$@"\n')
+        result = harness.deploy()
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "processor-drift.service changed but is not verified" in result.stderr
+
     def test_a_switch_back_smokes_with_the_old_builds_own_unit(self, harness):
         deployed(harness)
         unit = (REPO / "deploy" / SERVICE).read_text()
@@ -291,6 +301,48 @@ class TestTheSmokeRun:
         first, second = [c for c in harness.calls() if c.startswith("systemd-run")]
         assert "ProtectHome=tmpfs" in first and "ProtectHome=yes" in second
         assert harness.installed(SERVICE) == harness.rehome(unit)
+
+
+class TestWhatRunsAfterwards:
+    """A plain redeploy of the build live already names restarts nothing, and the core
+    still says ``live is on <build>`` and exits 0. ``post_verify`` says what runs."""
+
+    def test_a_redeploy_says_when_the_service_is_down(self, harness):
+        build = deployed(harness)
+        (harness.state / f"{SERVICE}.active").write_text("failed\n")
+        result = harness.deploy()
+        assert result.returncode == 0 and f"live is on {build}" in journaled(harness)
+        (line,) = [s for s in journaled(harness) if s.startswith("processor is NOT running")]
+        assert f"scripts/deploy.sh --verify {build}" in line
+
+    def test_a_redeploy_says_when_an_older_build_still_runs(self, harness):
+        """A deploy killed between the switch and the restart, then "deploy again"."""
+        old = deployed(harness)
+        old_pid = (harness.state / f"{SERVICE}.pid").read_text()
+        new = harness.build(harness.push())
+        assert harness.deploy().returncode == 0
+        (harness.state / f"{SERVICE}.pid").write_text(old_pid)
+        harness.reset_log()
+        assert harness.deploy().returncode == 0
+        said = "\n".join(journaled(harness))
+        assert f"processor is NOT running {new}" in said and old != new
+
+    def test_verify_restarts_and_proves_it(self, harness):
+        build = deployed(harness)
+        (harness.state / f"{SERVICE}.active").write_text("failed\n")
+        result = harness.deploy("--verify", build)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert verdict(harness, build) in journaled(harness)
+        assert "NOT running" not in result.stderr
+
+    def test_a_new_hosts_first_deploy_says_the_unit_is_not_enabled(self, harness):
+        harness.uninstall(SERVICE)
+        for state in ("active", "pid"):
+            (harness.state / f"{SERVICE}.{state}").unlink()
+        result = harness.deploy()
+        assert result.returncode == 0
+        assert "sudo systemctl enable --now processor.service" in result.stderr
+        assert "processor is NOT running" in result.stderr
 
 
 class TestTheBuild:

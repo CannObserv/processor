@@ -17,7 +17,7 @@ The rest of the runbook, by topic (#126): [PROVISIONING.md](PROVISIONING.md) (pr
 | File | Whose |
 |---|---|
 | `scripts/deploy.sh` | `deploying-releases`' core, installed. **Never edit it:** its sha256 marker is tested. Raise a change on gregoryfoster/skills; update it as [SKILLS.md § Refresh](SKILLS.md#refresh) says |
-| `scripts/deploy_hooks.sh` | ours: the settings, `post_build_check` and `verify`. The contract is the skill's [hook-contract.md](../skills-vendor/gregoryfoster-skills/skills/deploying-releases/references/hook-contract.md) |
+| `scripts/deploy_hooks.sh` | ours: the settings, `post_build_check`, `verify` and `post_verify`. The contract is the skill's [hook-contract.md](../skills-vendor/gregoryfoster-skills/skills/deploying-releases/references/hook-contract.md) |
 | `tests/deploy/` | the skill's harness (never edited) and unit rules, with our hooks' tests |
 
 ```
@@ -48,11 +48,11 @@ scripts/deploy.sh                        # origin/main, once its CI passed
 scripts/deploy.sh <build>                # any commit on origin/main with green CI: a rollback
 scripts/deploy.sh --skip-ci [<build>]    # without asking CI: an emergency, logged
 scripts/deploy.sh --build-only           # build the release and stop
-scripts/deploy.sh --verify [<build>]     # restart and prove it, even if live already runs it
+scripts/deploy.sh --verify <build>       # restart and prove the build live already names
 journalctl -t processor-deploy -n 20     # "live -> <build> …", "processor runs <build>: …", "live is on <build>"
 ```
 
-**The journal holds the verdict** (`-t processor-deploy`, #93). A verified deploy ends with two lines: our hook's `processor runs <build>: pid <N> logged starting (child_containment required), then consuming; the smoke run passed`, then the core's `live is on <build>`. A `live -> <build>` with no `live is on <build>` after it was never verified: a rollback (`live rolled back after <build> failed` / `… NOT answering`), an interrupt (below), or a SIGKILL, which leaves nothing. Before #273 one line, `live is on <build>: pid <N> …`, held both; before #93 only the switch was journaled.
+**The journal holds the verdict** (`-t processor-deploy`, #93). **The proof is our hook's line,** `processor runs <build>: pid <N> logged starting (child_containment required), then consuming; the smoke run passed`. The core's `live is on <build>` alone proves nothing: a redeploy of the build `live` already names restarts nothing, and says it too. `processor is NOT running <build>` then follows if another build runs, or none (`post_verify`). A `live -> <build>` with no proof after it was never verified: a rollback (`live rolled back after <build> failed` / `… NOT answering`), an interrupt (below), or a SIGKILL, which leaves nothing. Before #273 one line, `live is on <build>: pid <N> …`, held both; before #93 only the switch was journaled.
 
 A merge that changes nothing under `src/`, `deploy/`, `scripts/deploy.sh`, `scripts/deploy_hooks.sh`, `pyproject.toml` or `uv.lock` needs no deploy. Nor does the patching knob alone: the report and the patch-due check read the main checkout's (#199, PATCHING.md § The daily report). That list is `RUNTIME_DIRS` and `RUNTIME_FILES` in `src/processor/drift.py`, and the drift check alerts on it (MONITORING.md § The drift check).
 
@@ -79,7 +79,7 @@ Then the host configs under `deploy/` (`HOST_CONFIGS`: tailscaled's drop-in, [NE
 
 **Interrupted** (INT, TERM or HUP: Ctrl-C, or an agent's tool call timing out), the deploy says where it stopped once the step in progress ends:
 - before the switch: `nothing switched`, exit 1, nothing journaled;
-- after it: `interrupted on <build> <stage>: live -> <link>, unverified`, journaled, exit 4. Deploy again, or deploy the build it should run. A new timer may be left disabled, which no later deploy enables: `systemctl list-timers 'processor*'`.
+- after it: `interrupted on <build> <stage>: live -> <link>, unverified`, journaled, exit 4. **Don't just deploy again:** `scripts/deploy.sh --verify <build>`, or deploy the build it should run. A new timer may be left disabled, which no later deploy enables: `systemctl list-timers 'processor*'`.
 
 A signal to the script alone, not its process group, waits for the step in hand: up to `TimeoutStopSec=240` in a restart.
 
@@ -98,7 +98,7 @@ A stop mid-reclaim finishes the command in hand and leaves the rest pending. A c
 
 **`processor` retries forever, more slowly each time** (#273): after 5, 11 and 26 s, then every 60 s. `StartLimitBurst=10` in 300 s is the cap, and automatic restarts alone reach 8, so a GCS outage never trips it.
 
-- **The count never resets by itself** (measured, systemd 255). After 3 automatic restarts, however far apart, each later crash waits the full 60 s. `systemctl show -p NRestarts processor` reads it. A deploy clears it, as does `sudo systemctl reset-failed processor`, or a restart while the service runs. A restart during the wait doesn't.
+- **The count never resets by itself** (measured, systemd 255). After 3 automatic restarts, however far apart, each later crash waits the full 60 s. `systemctl show -p NRestarts processor` reads it. A deploy that restarts it clears it, as does `sudo systemctl reset-failed processor`, or a restart while the service runs. A restart during the wait doesn't.
 - **Repeated manual restarts during an outage can trip the cap.** The unit then stays `failed` (`start-limit-hit`) and liveness goes `missing`: `sudo systemctl reset-failed processor && sudo systemctl restart processor`.
 
 ### The CI gate

@@ -44,7 +44,7 @@ Environment=CO_PROCESSOR_LIVE_MONITOR_ID=01M4H5FH3PTPGEB24XYQJ4NG7A
 ExecStart=/srv/processor/live/.venv/bin/processor run
 Restart=on-failure
 # After 5, 11 and 26 s, then every 60 s, for as long as it takes. The count never
-# resets by itself: a deploy, a `reset-failed`, or a restart while it runs does that.
+# resets by itself: a new build, a `reset-failed`, or a restart while it runs does that.
 RestartSec=5
 RestartSteps=3
 RestartMaxDelaySec=60
