@@ -37,7 +37,8 @@ IMPORT_MODULES=(processor.__main__ co_core lxml)
 # from the submodule, which `git archive` leaves out: build_extra adds it.
 SKILLS=skills-vendor/gregoryfoster-skills
 PATCHING=$SKILLS/skills/patching-hosts/scripts
-REQUIRED_ARTIFACTS=("$PATCHING"/{patch-due,report,install-due,install-report}.sh)
+# Not in REQUIRED_ARTIFACTS: that would refuse a rollback to a build whose skill is older
+# than a script. post_verify says when one is missing.
 
 # The core's 120 s is short for a start whose GCS preflight retries.
 : "${PROCESSOR_DEPLOY_VERIFY_SECONDS:=300}"
@@ -60,16 +61,23 @@ ENABLE_NEW=(processor-drift.timer)
 # In the release: the patching skill, at the commit this build pins, never the one the
 # checkout is on. Its SKILL_COMMIT names that commit to the daily report.
 build_extra() {
-  local pin
-  pin="$(git -C "$SRC" rev-parse "$sha:$SKILLS")"
-  # An uninitialised submodule answers as this repo, which has no such commit either.
-  git -C "$SRC/$SKILLS" cat-file -e "$pin^{commit}" 2>/dev/null || {
-    note "this checkout has no skills commit $pin, which $build pins:" \
+  local checkout pin
+  checkout="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+  pin="$(git -C "$checkout" rev-parse "$sha:$SKILLS")"
+  # Without its own .git, git there would answer as this repo.
+  [[ -e "$checkout/$SKILLS/.git" ]] || {
+    note "the skills submodule is not initialised in $checkout:" \
       "git submodule update --init -- $SKILLS"
     return 1
   }
+  # As the core fetches origin: a pull alone may not bring the commit. Never checked out.
+  git -C "$checkout/$SKILLS" cat-file -e "$pin^{commit}" 2>/dev/null ||
+    git -C "$checkout/$SKILLS" fetch --quiet origin "$pin" || {
+    note "cannot fetch skills commit $pin, which $build pins"
+    return 1
+  }
   mkdir -p "$release/$SKILLS"
-  git -C "$SRC/$SKILLS" archive "$pin" skills/patching-hosts | tar -x -C "$release/$SKILLS"
+  git -C "$checkout/$SKILLS" archive "$pin" skills/patching-hosts | tar -x -C "$release/$SKILLS"
 }
 
 # In the release, before the switch: uv installed the package, and did not link src/.
@@ -168,11 +176,12 @@ post_verify() { # <target>
   # difference in comments alone ([]) can wait (gregoryfoster/skills#849).
   patching_units_match() {
     local name out why rc=0 scripts="$ROOT/live/$PATCHING"
-    [[ -f "$scripts/install-due.sh" ]] || {
-      say "$build has no patching scripts (built before #272): root's patch-due check and" \
-        "daily report fail until a deploy brings them (docs/PATCHING.md § The patching units)"
+    for name in patch-due report install-due install-report; do
+      [[ -f "$scripts/$name.sh" ]] && continue
+      say "$build has no $name.sh (an older skill, or built before #272): root's patching units" \
+        "fail until a deploy brings it (docs/PATCHING.md § The patching units)"
       return 1
-    }
+    done
     for name in due report; do
       out="$(sudo -n bash "$scripts/install-$name.sh" --host co-processor \
         --scripts-dir "$scripts" --config "$ROOT/live/.skills/patching-hosts" --check \
@@ -180,9 +189,13 @@ post_verify() { # <target>
       why="$(jq -cR 'fromjson? | .directives // empty | with_entries(select(.value != []))' \
         <<<"$out")" || why=""
       [[ "$why" == "{}" ]] && continue
-      say "patching-hosts-$name is not as $build's install-$name.sh would have it:" \
-        "${why:-$out}. Re-install it: docs/PATCHING.md § The patching units"
       rc=1
+      if [[ -n "$why" ]]; then
+        say "patching-hosts-$name is not as $build's install-$name.sh would have it:" \
+          "$why. Re-install it: docs/PATCHING.md § The patching units"
+      else
+        say "patching-hosts-$name cannot be checked by $build's install-$name.sh: $out"
+      fi
     done
     return "$rc"
   }

@@ -468,30 +468,64 @@ class TestThePatchingScripts:
         vendor = harness.root / "live" / SKILLS / "skills"
         assert [p.name for p in vendor.iterdir()] == ["patching-hosts"]
 
-    @pytest.mark.parametrize("how", ["never initialised", "not fetched"])
-    def test_a_checkout_without_the_pin_is_refused_before_the_switch(self, harness, how):
-        old = deployed(harness)
-        checkout = harness.skills.checkout
-        if how == "never initialised":
-            subprocess.run(["rm", "-rf", "--", str(checkout)], check=True)
-            checkout.mkdir()
-        # git's own on-demand fetch would bring the commit with the pull.
+    def _bump_unseen(self, harness) -> str:
+        """A bump git's on-demand fetch doesn't bring the checkout: it brings none when
+        another worktree fetched origin first (CR 2)."""
         deploy_harness.git(harness.checkout, "config", "fetch.recurseSubmodules", "false")
-        new = harness.skills.bump({f"{SCRIPTS}/patch-due.sh": "echo two\n"})
+        return harness.skills.bump({f"{SCRIPTS}/patch-due.sh": "echo two\n"})
+
+    def test_the_deploy_fetches_a_pin_the_checkout_lacks(self, harness):
+        deployed(harness)
+        before = deploy_harness.git(harness.skills.checkout, "rev-parse", "HEAD")
+        self._bump_unseen(harness)
+        result = harness.deploy()
+        assert result.returncode == 0, result.stdout + result.stderr
+        script = harness.root / "live" / SKILLS / SCRIPTS / "patch-due.sh"
+        assert script.read_text() == "echo two\n"
+        after = deploy_harness.git(harness.skills.checkout, "rev-parse", "HEAD")
+        assert after == before, "fetched, never checked out"
+
+    def test_a_pin_its_origin_does_not_have_is_refused_before_the_switch(self, harness):
+        old = deployed(harness)
+        pin = self._bump_unseen(harness)
+        harness.skills.origin.rename(harness.tmp / "gone")
         result = harness.deploy()
         assert result.returncode == 1, result.stdout + result.stderr
-        assert f"no skills commit {new}" in result.stderr
-        assert f"git submodule update --init -- {SKILLS}" in result.stderr
+        assert f"cannot fetch skills commit {pin}" in result.stderr
         assert "nothing switched" in result.stderr
         assert harness.target("live") == f"releases/{old}"
 
-    def test_a_skill_without_the_units_scripts_is_refused(self, harness):
+    def test_an_uninitialised_submodule_is_refused_and_the_remedy_works(self, harness):
         old = deployed(harness)
-        (harness.skills.origin / SCRIPTS / "report.sh").unlink()
+        checkout = harness.skills.checkout
+        subprocess.run(["rm", "-rf", "--", str(checkout)], check=True)
+        checkout.mkdir()
+        self._bump_unseen(harness)
+        result = harness.deploy()
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"git submodule update --init -- {SKILLS}" in result.stderr
+        assert "nothing switched" in result.stderr
+        assert harness.target("live") == f"releases/{old}"
+        # The remedy, from a checkout still behind main: it brings HEAD's pin, not the build's.
+        deploy_harness.git(harness.checkout, "submodule", "init", "--", SKILLS)
+        url = f"submodule.{SKILLS}.url"
+        deploy_harness.git(harness.checkout, "config", url, str(harness.skills.origin))
+        file_ok = ("-c", "protocol.file.allow=always")
+        deploy_harness.git(
+            harness.checkout, *file_ok, "submodule", "update", "--init", "--", SKILLS
+        )
+        assert harness.deploy().returncode == 0
+
+    @pytest.mark.parametrize("name", ["patch-due", "report", "install-due", "install-report"])
+    def test_a_skill_without_a_units_script_deploys_and_says_so(self, harness, name):
+        """A rollback to a build whose pin is older than a script must not be refused for
+        it (CR 1): the service matters more than its monitoring."""
+        (harness.skills.origin / SCRIPTS / f"{name}.sh").unlink()
         harness.skills.bump({"skills/other/SKILL.md": "moved\n"})
         result = harness.deploy()
-        assert result.returncode == 1 and f"{SCRIPTS}/report.sh" in result.stderr
-        assert harness.target("live") == f"releases/{old}"
+        assert result.returncode == 0, result.stdout + result.stderr
+        (said,) = [s for s in journaled(harness) if "patching" in s]
+        assert f"no {name}.sh" in said and "fail until" in said
 
 
 class TestTheInstalledPatchingUnits:
@@ -530,6 +564,8 @@ class TestTheInstalledPatchingUnits:
         assert harness.deploy(FAKE_CHECK_REFUSES="1").returncode == 0
         said = [s for s in journaled(harness) if "ERROR no line for co-processor" in s]
         assert len(said) == 2
+        # An installer older than --scripts-dir refuses the re-install too (CR 4).
+        assert all("cannot be checked" in s and "Re-install" not in s for s in said)
 
     def test_a_release_from_before_this_says_the_units_are_broken(self, harness):
         """A rollback to a release already built has no scripts for root's units."""
