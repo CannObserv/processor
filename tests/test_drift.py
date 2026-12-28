@@ -99,6 +99,8 @@ class TestCounts:
             "scripts/deploy_hooks.sh",
             "pyproject.toml",
             "uv.lock",
+            # #272: root's patch-due check and daily report read the release's.
+            ".skills/patching-hosts",
         ],
     )
     def test_what_runs_counts(self, path):
@@ -120,6 +122,8 @@ class TestCounts:
         runtime = {*drift.RUNTIME_DIRS, *drift.RUNTIME_FILES}
         for named in (rule[1], deploy[1]):
             assert set(re.findall(r"`([^`]+)`", named)) == runtime, named
+            # A bump counts by what it changed, so no path says it (#272).
+            assert "skills bump" in named, named
 
     @pytest.mark.parametrize(
         "path",
@@ -134,8 +138,9 @@ class TestCounts:
             "skills/brainstorming",
             "skills-vendor/obra-superpowers",
             ".skills/doctor.sh",
-            # #199: the report and the patch-due check read the main checkout's.
-            ".skills/patching-hosts",
+            # #272: decided by what the bump changed (TestSkillsBumps), never by path.
+            "skills-vendor/gregoryfoster-skills",
+            ".skills/deploy_command",
             "scripts/smoke_scratch_bus.py",
             "scripts/gen_parity_goldens.py",
             ".gitmodules",
@@ -146,6 +151,41 @@ class TestCounts:
     )
     def test_what_never_runs_does_not(self, path):
         assert not counts(path)
+
+
+class TestUnitFiles:
+    """The skill's files root's patching units run (#272), against the vendored skill."""
+
+    SKILL = Path(__file__).resolve().parent.parent / drift.SKILLS / "skills" / "patching-hosts"
+    REMEDY = "the units run other files now: update UNIT_FILES in src/processor/drift.py"
+
+    def test_every_script_the_units_load_is_listed_and_no_other(self):
+        """Followed from the two the units start. Every use of ``$_libdir``, the skill's
+        way to a neighbour, must be one this test can follow."""
+        scripts = self.SKILL / "scripts"
+        found, queue = set(), ["patch-due.sh", "report.sh"]
+        while queue:
+            name = queue.pop()
+            if name in found:
+                continue
+            found.add(name)
+            for line in (scripts / name).read_text().splitlines():
+                if line.lstrip().startswith("#"):
+                    continue
+                queue += re.findall(r"\$_libdir/([\w-]+\.sh)", line)
+                if loop := re.match(r"\s*for _lib in (.+); do$", line):
+                    queue += loop[1].split()
+                unknown = re.findall(r"\$\{?_libdir\}?/(?![\w-]+\.sh|\$_lib\b)\S*", line)
+                assert not unknown, f"{name} loads what this test can't follow: {line}"
+        listed = {Path(f).name for f in drift.UNIT_FILES if "/scripts/" in f}
+        assert found == listed, self.REMEDY
+
+    def test_every_unit_template_is_listed_and_no_other(self):
+        templates = {
+            f"skills/patching-hosts/{t.relative_to(self.SKILL)}"
+            for t in self.SKILL.glob("assets/*/*.tmpl")
+        }
+        assert templates == {f for f in drift.UNIT_FILES if "/assets/" in f}, self.REMEDY
 
 
 class TestDiffCounts:
@@ -331,6 +371,37 @@ class TestLagging:
 
 class Unrouted(Exception):
     """A path the test did not expect asked; assess must not swallow it."""
+
+
+OLD_PIN, NEW_PIN, NEWER_PIN = "a" * 40, "b" * 40, "c" * 40
+PATCH_DUE = "skills/patching-hosts/scripts/patch-due.sh"
+
+
+def bump(old: str = OLD_PIN, new: str = NEW_PIN, **fields) -> dict:
+    """A compare's entry for a skills bump, as GitHub sends a submodule's."""
+    patch = f"@@ -1 +1 @@\n-Subproject commit {old}\n+Subproject commit {new}"
+    return {"filename": drift.SKILLS, "sha": new, "status": "modified", "patch": patch} | fields
+
+
+def tree_path(pin: str) -> str:
+    return f"{drift.SKILLS_API}/git/trees/{pin}?recursive=1"
+
+
+def tree(truncated: bool = False, **changed: str) -> dict:
+    """GitHub's recursive tree of the skills repo: every unit file, and others.
+    *changed* gives a file, by its stem, another blob."""
+    paths = [*sorted(drift.UNIT_FILES), "skills/patching-hosts/scripts/apply.sh", "README.md"]
+    return {
+        "truncated": truncated,
+        "tree": [
+            {
+                "path": path,
+                "mode": "100755",
+                "sha": changed.get(Path(path).stem.replace("-", "_"), "0" * 40),
+            }
+            for path in paths
+        ],
+    }
 
 
 class FakeGitHub:
@@ -519,6 +590,99 @@ class TestAssess:
         )
 
 
+class TestSkillsBumps:
+    """A skills bump counts when it changes a file root's patching units run (#272)."""
+
+    @staticmethod
+    def _bumped(github: FakeGitHub, entry: dict | None = None, *, hours: float = 9) -> None:
+        """main is one push ahead, *hours* ago: a skills bump and its docs."""
+        answer = compare(1, files=["docs/SKILLS.md"])
+        answer["files"].append(entry or bump())
+        _route_compare(github, "main", answer)
+        github.route(RUNS_PATH, runs(run(1, NOW - timedelta(hours=hours))))
+
+    def test_one_that_changes_what_they_run_lags_past_the_grace(self, github):
+        self._bumped(github)
+        github.route(tree_path(OLD_PIN), tree())
+        github.route(tree_path(NEW_PIN), tree(patch_due="1" * 40))
+        verdict = assess(LIVE, now=NOW, get=github)
+        assert (verdict.kind, verdict.clock) == ("lag", "measured")
+        assert len(github.calls) == 4
+
+    def test_one_that_changes_anything_else_is_none_that_runs(self, github):
+        self._bumped(github)
+        github.route(tree_path(OLD_PIN), tree())
+        github.route(tree_path(NEW_PIN), tree(apply="1" * 40, README="1" * 40))
+        verdict = assess(LIVE, now=NOW, get=github)
+        assert (verdict.kind, verdict.clock) == ("ok", "")
+        assert verdict.body.endswith("none that runs")
+
+    @pytest.mark.parametrize("name", ["patching-hosts-due.timer", "probe", "_span-lib"])
+    def test_a_file_that_came_or_went_counts(self, github, name):
+        self._bumped(github)
+        without = tree()
+        without["tree"] = [f for f in without["tree"] if Path(f["path"]).stem != name]
+        assert len(without["tree"]) < len(tree()["tree"])
+        github.route(tree_path(OLD_PIN), without)
+        github.route(tree_path(NEW_PIN), tree())
+        assert assess(LIVE, now=NOW, get=github).kind == "lag"
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            {k: v for k, v in bump().items() if k != "patch"},
+            bump(patch=f"@@ -0,0 +1 @@\n+Subproject commit {NEW_PIN}", status="added"),
+            bump(patch=f"@@ -1 +0,0 @@\n-Subproject commit {OLD_PIN}", status="removed"),
+            bump(filename="vendor/skills", previous_filename=drift.SKILLS, status="renamed"),
+        ],
+        ids=["no patch", "added", "removed", "moved"],
+    )
+    def test_one_that_does_not_say_from_what_to_what_counts(self, github, entry):
+        self._bumped(github, entry)
+        assert assess(LIVE, now=NOW, get=github).kind == "lag"
+        assert not [c for c in github.calls if c.startswith(drift.SKILLS_API)]
+
+    @pytest.mark.parametrize("answer", [tree(truncated=True), GitHubNotFound("404 Not Found")])
+    def test_a_commit_github_cannot_list_counts(self, github, answer):
+        """Cut short, or unknown: what is missing could be anything, as in a compare."""
+        self._bumped(github)
+        github.route(tree_path(OLD_PIN), tree())
+        github.route(tree_path(NEW_PIN), answer)
+        assert assess(LIVE, now=NOW, get=github).kind == "lag"
+
+    def test_a_refusal_is_silent(self, github):
+        """GitHub not answering says nothing about the bump: never a false lag, or ok."""
+        self._bumped(github)
+        github.route(tree_path(OLD_PIN), GitHubSilent("403 API rate limit exceeded"))
+        assert assess(LIVE, now=NOW, get=github).kind == "silent"
+
+    def test_code_that_counts_anyway_never_asks_the_skills_repo(self, github):
+        answer = compare(1)
+        answer["files"].append(bump())
+        _route_compare(github, "main", answer)
+        github.route(RUNS_PATH, runs(run(1, NOW - timedelta(hours=1))))
+        assert assess(LIVE, now=NOW, get=github).kind == "ok"
+        assert len(github.calls) == 2
+
+    def test_the_walk_starts_the_clock_at_the_bump_that_counts(self, github):
+        """An old bump that changed nothing they run, then one an hour ago that did. Each
+        commit's tree is asked for once, however many compares name it."""
+        first, both = compare(1, files=[]), compare(1, 2, files=[])
+        first["files"], both["files"] = [bump()], [bump(new=NEWER_PIN)]
+        _route_compare(github, "main", both)
+        _route_compare(github, sha(1), first)
+        github.route(
+            RUNS_PATH, runs(run(1, NOW - timedelta(days=2)), run(2, NOW - timedelta(hours=1)))
+        )
+        github.route(tree_path(OLD_PIN), tree())
+        github.route(tree_path(NEW_PIN), tree())
+        github.route(tree_path(NEWER_PIN), tree(probe="1" * 40))
+        verdict = assess(LIVE, now=NOW, get=github)
+        assert (verdict.kind, verdict.clock) == ("ok", "measured")
+        assert "1.0 h ago" in verdict.body
+        assert len(github.calls) == len(set(github.calls)) == 6
+
+
 class TestAssessWhenGitHubCannotSay:
     """Silent: no check-in at all, so a long outage ends in Status's ``missing`` (#35 trap 3)."""
 
@@ -573,6 +737,12 @@ class TestTheGetter:
         http_stub.route("GET", "/x", 403, {"message": "API rate limit exceeded for 1.2.3.4."})
         with pytest.raises(GitHubSilent, match="^403 API rate limit exceeded for 1.2.3.4.$"):
             drift.github(http_stub.url)("x")
+
+    def test_a_whole_url_is_asked_as_given(self, http_stub):
+        """The skills repo's: it isn't under this repo's API path (#272)."""
+        http_stub.route("GET", "/other/git/trees/x?recursive=1", body={"tree": []})
+        get = drift.github(f"{http_stub.url}/repos/x")
+        assert get(f"{http_stub.url}/other/git/trees/x?recursive=1") == {"tree": []}
 
     def test_a_404_is_its_own_kind(self, http_stub):
         http_stub.route("GET", "/x", 404, {"message": "Not Found"})

@@ -23,12 +23,16 @@ when its push landed, and a commit can be days older than that. Unauthenticated,
 like the deploy gate: the repo is public, and GitHub allows an address 60
 requests an hour, shared with ``scripts/deploy.sh``. A run costs 1 in sync or
 behind in docs, 2 behind in code, and at most 2 + :data:`WALK_LIMIT` past the
-grace (status CR 15). Past the walk limit the clock is a bound: the body says
-"or later", and the variable ``clock`` (:data:`Clock`) says how the clock's push
-was found (#210, upstream drift version 3).
+grace (status CR 15). Behind a skills bump, it costs one more for each skills
+commit compared (:func:`bumps`): 2 for one bump, :data:`WALK_LIMIT` + 2 at most.
+Past the walk limit the clock is a bound: the body says "or later", and the
+variable ``clock`` (:data:`Clock`) says how the clock's push was found (#210,
+upstream drift version 3).
 """
 
+import functools
 import logging
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -60,20 +64,56 @@ REQUEST_TIMEOUT_SECONDS = 10.0
 #: cut short, and what was cut could be anything.
 COMPARE_FILES_LIMIT = 300
 
-#: What a release runs: the package, the units, the deploy, the dependencies.
-#: AGENTS.md's rule for when a merge needs ``scripts/deploy.sh``, defined here
-#: once. Everything else (docs, tests, CI, skills, the knobs, the other scripts)
-#: never runs. ``.skills/patching-hosts`` left with #113's check (#199).
+#: What a release runs: the package, the units, the deploy, the dependencies, and
+#: the patching knob, which root's patch-due check and daily report read from it
+#: (#272). AGENTS.md's rule for when a merge needs ``scripts/deploy.sh``, defined
+#: here once, with :data:`UNIT_FILES`. Everything else (docs, tests, CI, the other
+#: knobs, the other scripts) never runs.
 RUNTIME_DIRS = ("src/", "deploy/")
 RUNTIME_FILES = frozenset(
-    {"scripts/deploy.sh", "scripts/deploy_hooks.sh", "pyproject.toml", "uv.lock"}
+    {
+        "scripts/deploy.sh",
+        "scripts/deploy_hooks.sh",
+        "pyproject.toml",
+        "uv.lock",
+        ".skills/patching-hosts",
+    }
 )
+
+#: The skills submodule. A bump counts only when it changes one of :data:`UNIT_FILES`
+#: (#272, the owner, 2026-12-28): most bumps change nothing that runs here.
+SKILLS = "skills-vendor/gregoryfoster-skills"
+SKILLS_API = "https://api.github.com/repos/gregoryfoster/skills"
+#: What root's two patching units run, by its path in the skills repo: the scripts
+#: they start, those these load, and the units' own templates. ``tests/test_drift.py``
+#: follows the vendored scripts, so a bump that adds one fails until it is here.
+UNIT_FILES = frozenset(
+    f"skills/patching-hosts/{name}"
+    for name in (
+        "scripts/patch-due.sh",
+        "scripts/report.sh",
+        "scripts/probe.sh",
+        "scripts/read-knob.sh",
+        "scripts/_knob-lib.sh",
+        "scripts/_probe-lib.sh",
+        "scripts/_report-lib.sh",
+        "scripts/_span-lib.sh",
+        "assets/due/patching-hosts-due.service.tmpl",
+        "assets/due/patching-hosts-due.timer.tmpl",
+        "assets/report/patching-hosts-report.service.tmpl",
+        "assets/report/patching-hosts-report.timer.tmpl",
+    )
+)
+#: A submodule's patch: the commit it left, and the one it moved to.
+BUMP = re.compile(r"^-Subproject commit ([0-9a-f]{40})\n\+Subproject commit ([0-9a-f]{40})$", re.M)
 
 UNSTAMPED = "dev"
 
 #: ``silent`` sends no check-in; ``ok`` sends ``ok``; every other kind an ``alert``.
 Kind = Literal["ok", "lag", "off_main", "unstamped", "test", "silent"]
 Get = Callable[[str], Mapping]
+#: Whether a compare's entry for :data:`SKILLS` changes what runs (:func:`bumps`).
+Bumped = Callable[[Mapping], bool]
 #: How the clock's push was found (#210): ``measured``, the push known to have
 #: brought code; ``within_grace``, a push inside the grace, never walked to one
 #: that counts, so the verdict is ok either way; ``walk_limit``, the first push
@@ -127,25 +167,61 @@ class Push:
 
 
 def counts(path: str) -> bool:
-    """Whether a change to *path* changes what a release runs."""
+    """Whether a change to *path* changes what a release runs.
+
+    ``False`` for :data:`SKILLS`: a bump counts by what it changed (:func:`bumps`).
+    """
     return path in RUNTIME_FILES or path.startswith(RUNTIME_DIRS)
 
 
-def diff_counts(compare: Mapping) -> bool:
+def bumps(get: Get) -> Bumped:
+    """Whether a skills bump changes a file the units run (#272), asked through *get*.
+
+    By each commit's own tree, one request a commit and never twice, not by a
+    compare: that lists 300 files at most, and a week of that repo passes it. An
+    entry that names no two commits, or a commit GitHub does not know or lists only
+    in part, counts: it may.
+    """
+
+    @functools.cache
+    def files(commit: str) -> dict[str, tuple[str, str]] | None:
+        try:
+            answer = get(f"{SKILLS_API}/git/trees/{commit}?recursive=1")
+        except GitHubNotFound:
+            return None
+        if answer["truncated"]:
+            return None
+        return {f["path"]: (f["mode"], f["sha"]) for f in answer["tree"] if f["path"] in UNIT_FILES}
+
+    def bumped(entry: Mapping) -> bool:
+        commits = BUMP.search(entry.get("patch", ""))
+        if entry.get("status") != "modified" or commits is None:
+            return True
+        old, new = files(commits[1]), files(commits[2])
+        return old is None or old != new
+
+    return bumped
+
+
+def diff_counts(compare: Mapping, bumped: Bumped = lambda entry: True) -> bool:
     """Whether a GitHub compare touches a path that :func:`counts`, or may.
 
     A rename counts by either name: a file moved out of ``src/`` left the release.
+    *bumped* is asked of a skills bump, and only when no other path counts.
     """
     files = compare.get("files")
     if files is None or len(files) >= COMPARE_FILES_LIMIT:
         return True
     if len(compare["commits"]) < compare["total_commits"]:
         return True
-    return any(counts(f["filename"]) or counts(f.get("previous_filename", "")) for f in files)
+    names = [(f, {f["filename"], f.get("previous_filename", "")}) for f in files]
+    if any(counts(name) for _, both in names for name in both):
+        return True
+    return any(bumped(f) for f, both in names if SKILLS in both)
 
 
-def first_look(live: str, compare: Mapping) -> Verdict | None:
-    """The verdict from ``compare/<live>...main`` alone, or ``None`` if it needs the clock."""
+def first_look(live: str, compare: Mapping, bumped: Bumped = lambda entry: True) -> Verdict | None:
+    """The verdict from ``compare/<live>...main``, or ``None`` if it needs the clock."""
     if live == UNSTAMPED:
         return Verdict("unstamped", "live is unstamped (dev): its release has no REVISION", live)
     status = compare["status"]
@@ -154,7 +230,7 @@ def first_look(live: str, compare: Mapping) -> Verdict | None:
     main = _main(compare)
     if status != "ahead":
         return Verdict("off_main", f"live {live} is not on main (GitHub: {status})", live, main)
-    if not diff_counts(compare):
+    if not diff_counts(compare, bumped):
         return Verdict("ok", f"{_ahead(live, compare)}, none that runs", live, main)
     return None
 
@@ -263,7 +339,8 @@ def _assess(get: Get, live: str, now: datetime) -> Verdict:
             "or the repo is no longer public",
             live,
         )
-    verdict = first_look(live, compare)
+    bumped = bumps(get)
+    verdict = first_look(live, compare, bumped)
     if verdict is not None:
         return verdict
     runs = get(RUNS_PATH)
@@ -272,12 +349,14 @@ def _assess(get: Get, live: str, now: datetime) -> Verdict:
     since = found[0]
     clock: Clock = "measured" if len(found) == 1 else "within_grace"
     if now - since.at > GRACE:
-        since, clock = _first_counting(get, live, found, now)
+        since, clock = _first_counting(get, bumped, live, found, now)
     ci = tip_ci(runs, compare["commits"][-1]["sha"])
     return lagging(live, compare, since, ci=ci, now=now, clock=clock)
 
 
-def _first_counting(get: Get, live: str, found: list[Push], now: datetime) -> tuple[Push, Clock]:
+def _first_counting(
+    get: Get, bumped: Bumped, live: str, found: list[Push], now: datetime
+) -> tuple[Push, Clock]:
     """The oldest push whose diff from *live* counts; ``main``'s (the last) is known to.
 
     Past :data:`WALK_LIMIT`, the first push not asked about (``walk_limit``):
@@ -289,7 +368,7 @@ def _first_counting(get: Get, live: str, found: list[Push], now: datetime) -> tu
     for push in found[:-1][:WALK_LIMIT]:
         if now - push.at <= GRACE:
             return push, "within_grace"
-        if diff_counts(get(f"compare/{live}...{push.sha}")):
+        if diff_counts(get(f"compare/{live}...{push.sha}"), bumped):
             return push, "measured"
     if len(found) - 1 > WALK_LIMIT:
         return found[WALK_LIMIT], "walk_limit"
@@ -298,6 +377,8 @@ def _first_counting(get: Get, live: str, found: list[Push], now: datetime) -> tu
 
 def github(api: str | None = None) -> Get:
     """A ``get`` for :func:`assess`: GitHub's REST API, no call started past one deadline.
+
+    A path is this repo's; a whole URL (the skills repo's) is asked as given.
 
     Raises :class:`GitHubSilent` for anything but a JSON object: a refusal (with
     GitHub's message), an error page, a timeout, an empty or wrong-shaped 200.
@@ -311,7 +392,7 @@ def github(api: str | None = None) -> Get:
             raise GitHubSilent(f"Timeout: no GitHub call starts past {CHECK_TIMEOUT_SECONDS:.0f} s")
         try:
             response = requests.get(
-                f"{base}/{path}",
+                path if "://" in path else f"{base}/{path}",
                 headers={"Accept": "application/vnd.github+json"},
                 timeout=min(REQUEST_TIMEOUT_SECONDS, left),
             )
