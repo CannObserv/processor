@@ -22,6 +22,8 @@ Install the core (version 3) and its hook harness, unedited, with `install.sh --
   3. It then `say`s the pid and the smoke result, so the journal keeps both proofs (#93).
 - **`post_build_check`** (new, small): refuses a build whose `processor` isn't imported from `site-packages`. A test can only show that we export `UV_NO_EDITABLE`. This shows that uv obeyed it, before anything switches.
 
+- **`post_verify`** (added in review, CR 1): the core restarts nothing when `live` already names the build, yet exits 0 with `live is on <build>`. This hook then says, journaled, if that build isn't what runs. The recovery is `scripts/deploy.sh --verify <build>`.
+
 `deploy/processor.service` gets the decided cap and backoff.
 
 ## Tradeoffs / alternatives
@@ -74,6 +76,8 @@ Tests come first in each step.
 - **A stopped service is now possible:** more than 10 starts in 300 s, which takes repeated manual restarts during an outage. Automatic restarts alone reach 8.
 - **Rollbacks use today's hooks,** whichever build they return to, as our script did.
 - **Accepted from the issue:** host-config differences are printed but not journaled, and a changed timer that won't re-arm fails the deploy.
+
+- **A redeploy of the live build no longer restarts it** (found in review). After an interrupted deploy, use `--verify`, not a plain re-run.
 
 ## Decided by the owner, 2026-12-28
 
