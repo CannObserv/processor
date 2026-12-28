@@ -72,7 +72,7 @@ Tests come first in each step.
 ## Risks and known limits
 
 - **The core has never built a release on this host.** The harness stubs `uv`, `sudo` and systemd, so step 4 is the first real run. If the build fails, nothing switches. If the verify fails, it switches back to today's build.
-- **The backoff never resets by itself** [measured]. After 3 automatic restarts since the last deploy, each later crash waits 60 s. `systemctl reset-failed processor` clears it, and so does any deploy.
+- **The backoff never resets by itself** [measured]. After 3 automatic restarts since the last deploy, each later crash waits 60 s. `systemctl reset-failed processor` clears it, and so does any deploy that restarts the service.
 - **A stopped service is now possible:** more than 10 starts in 300 s, which takes repeated manual restarts during an outage. Automatic restarts alone reach 8.
 - **Rollbacks use today's hooks,** whichever build they return to, as our script did.
 - **Accepted from the issue:** host-config differences are printed but not journaled, and a changed timer that won't re-arm fails the deploy.
