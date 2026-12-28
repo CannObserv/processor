@@ -380,6 +380,12 @@ on `co-processor`.
   300 s, which automatic restarts alone never reach. So a GCS outage still ends
   in a restart, never in a stopped service (Section 2).
 
+**Amended 2026-12-28 (root's patching units run the release, processor#272):**
+- Each release carries the `patching-hosts` skill at the commit it pins, and
+  root's patch-due check and daily report run it through `live` (Section 2).
+- The drift check also counts the patching knob, and a skills bump that changes
+  a file those units run (Sections 2 and 7).
+
 ---
 
 ## Why a new service
@@ -471,7 +477,7 @@ processor-version pin on the command; no job API — the bus is the interface.
 | Service | systemd unit `processor`: `MemoryMax` below VM RAM, `Restart=on-failure`, retried for ever with a backoff up to 60 s (amended 2026-12-28, #273), `OOMPolicy=continue` (Section 4). Runs as its own user `processor` (no sudo, not in `docker`, no home), from a read-only release at `/srv/processor/live` that `scripts/deploy.sh` builds from a commit on `origin/main` (amended 2026-10-06, #2: the cohort's release standard, broker#22 / status#9; 2026-12-28, #273: by its shared core) |
 | Env | `/etc/processor/.env` (root 600, read by systemd before it switches users), `CO_PROCESSOR_*` via pydantic-settings — never `os.getenv`. The GCS key reaches the service by `LoadCredential=` (amended 2026-10-06, #2) |
 | Tailnet | `tag:processor`; policy `tag:processor` → `tag:broker` on 6379, and → `tag:status` on 9000 (amended 2026-10-07, #35: the drift check; since 2026-10-08 also the liveness check-in, #39) |
-| Drift check | `processor-drift.timer` → `processor-drift.service`, hourly, as `processor`: `processor drift` asks GitHub (unauthenticated) whether live's `REVISION` lags `origin/main` in code that runs, and checks in to Status's monitor `co-processor-drift` at `http://status:9000`; `alert` once code has waited past 8 h, nothing when GitHub can't say. Apart from `processor run`: an outage of either costs only the check. Its key is a `LoadCredential=` from `/etc/processor/status-checkin.key`; it reads no `.env` (amended 2026-10-07, #35; CannObserv/status#24) |
+| Drift check | `processor-drift.timer` → `processor-drift.service`, hourly, as `processor`: `processor drift` asks GitHub (unauthenticated) whether live's `REVISION` lags `origin/main` in code that runs, and checks in to Status's monitor `co-processor-drift` at `http://status:9000`; `alert` once code has waited past 8 h, nothing when GitHub can't say. Apart from `processor run`: an outage of either costs only the check. Its key is a `LoadCredential=` from `/etc/processor/status-checkin.key`; it reads no `.env` (amended 2026-10-07, #35; CannObserv/status#24). What runs includes the `patching-hosts` skill each release carries and its knob, for root's two patching units; a skills bump counts only when it changes a file they run (amended 2026-12-28, #272) |
 | Liveness | `processor run` checks in `ok` to Status's monitor `co-processor-live` every 5 min, only while its consume loop is making progress (a finished read, message or backoff within 605 s). Never `alert`: silence past the monitor's grace (900 s) is the page. Each check-in runs in a daemon thread, bounded at 10 s, one attempt per tick, so a Status outage never touches consumption. The same key as the drift check, by `LoadCredential=` (amended 2026-10-08, #39; CannObserv/status#24) |
 | Bus URL | `redis://processor:<pw>@broker:6379/0` — the MagicDNS name, never the address, which a broker rebuild changes; the VM runs Tailscale with `--accept-dns=true`, as the cohort does (amended 2026-10-01, #8) |
 
@@ -1336,7 +1342,8 @@ TDD, red first.
   end to end run against local HTTP stubs, never GitHub or Status. A runtime
   lag past the grace sends `alert`, a docs-only one `ok`, a silent GitHub
   nothing. A new timer enabled only once the deploy verifies has its own cases
-  in `tests/deploy/`.
+  in `tests/deploy/`. A skills bump is told by the files it changed; the list of
+  files root's units run is held to the vendored scripts (amended 2026-12-28, #272).
 - **The liveness check-in (amended 2026-10-08, #39).** The heartbeat's rules
   (fresh or stale, a refusal, an unreachable or hung Status, a tick that
   raises, cancel mid-check-in) run against local HTTP stubs and a socket that

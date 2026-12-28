@@ -29,8 +29,9 @@ window Fri 14:00-23:59
 # its ticks drift, so no fixed range fits, and a tick is a GitHub API read
 # and a Status check-in. Liveness checks in every 5 min from inside
 # `processor run`; a stop past its 900 s grace pages (docs/MONITORING.md § Liveness).
-# No release reads this file (#199): the report and the patch-due check read the
-# main checkout's, at each run, so a change here needs no deploy.
+# Root's patch-due check and daily report read the live release's copy (#272), so a
+# change here needs scripts/deploy.sh: before the next window if it moves one. The
+# operator reads main's, so until the deploy the two can differ.
 
 # --- the service ----------------------------------------------------------
 # Stopped in the reboot chain, and checked after boot for its first start and
@@ -86,17 +87,17 @@ exception purged:docker 2027-02-23 exeuntu image leftover, no containers or volu
 records CannObserv/processor
 
 # --- the daily report (#168, gregoryfoster/skills#486) ----------------------
-# The operator plans a host only on a reading under 36 h old. Units installed by
-# install-report.sh from the main checkout, whose submodule root then runs daily:
-# after a skills bump, git submodule update there, then --check (docs/PATCHING.md
-# § The daily report). The key file is root's, 0600, installed by the owner; never
+# The operator plans a host only on a reading under 36 h old. The unit is
+# install-report.sh's, and runs the live release's copy of the skill (#272;
+# docs/PATCHING.md § The patching units). The key file is root's, 0600, installed
+# by the owner; never
 # read here. at 11:40 (#181, gregoryfoster/skills#753): 20 min before the operator's
 # 12:00Z launch, the operator's named time, so its plan reads a reading minutes old.
 # A knob change re-renders the timer only at a re-install: --check then exits 1.
 report co-processor http://provisioner:9000 /etc/patching-hosts/inventory-key at 11:40
 
 # --- the patch-due check (#199, gregoryfoster/skills#625) -----------------
-# Hourly, root's, from the main checkout (install-due.sh), as the report is: it
+# Hourly, root's, from the live release (install-due.sh), as the report is: it
 # reads the run directories and markers on this host, so the operator's runs
 # count, and checks in to co-processor-patching (CannObserv/status#95), the
 # monitor #113's retired check used. A window closed with nothing on record takes
