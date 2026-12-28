@@ -86,7 +86,9 @@ SKILLS = "skills-vendor/gregoryfoster-skills"
 SKILLS_API = "https://api.github.com/repos/gregoryfoster/skills"
 #: What root's two patching units run, by its path in the skills repo: the scripts
 #: they start, those these load, and the units' own templates. ``tests/test_drift.py``
-#: follows the vendored scripts, so a bump that adds one fails until it is here.
+#: follows the vendored scripts, so a bump that adds one fails until it is here. Not
+#: the installers: what they render reaches the units by a re-install, and each deploy
+#: ends with their ``--check`` (``scripts/deploy_hooks.sh``).
 UNIT_FILES = frozenset(
     f"skills/patching-hosts/{name}"
     for name in (

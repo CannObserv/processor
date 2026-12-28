@@ -160,8 +160,16 @@ class TestUnitFiles:
     REMEDY = "the units run other files now: update UNIT_FILES in src/processor/drift.py"
 
     def test_every_script_the_units_load_is_listed_and_no_other(self):
-        """Followed from the two the units start. Every use of ``$_libdir``, the skill's
-        way to a neighbour, must be one this test can follow."""
+        """Followed from the two the units start. Every line that names ``_libdir``, the
+        skill's way to a neighbour, must be one this test follows or knows loads nothing
+        (CR 3)."""
+        loads_nothing = [
+            r'_libdir="\$\(cd "\$\(dirname "\$_self"\)" 2>/dev/null && pwd -P\)" \|\| _libdir=""',
+            r'if \[ -z "\$_libdir" \] \|\| \[ ! -f "\$_libdir/(\$_lib|_knob-lib\.sh)" \]; then',
+            r'skill_commit "\$_libdir"',
+            r'skill_dirty "\$\{_libdir%/\*\}"',
+            r"_rk_p=\$\{_libdir%/\*\}",
+        ]
         scripts = self.SKILL / "scripts"
         found, queue = set(), ["patch-due.sh", "report.sh"]
         while queue:
@@ -172,11 +180,16 @@ class TestUnitFiles:
             for line in (scripts / name).read_text().splitlines():
                 if line.lstrip().startswith("#"):
                     continue
-                queue += re.findall(r"\$_libdir/([\w-]+\.sh)", line)
-                if loop := re.match(r"\s*for _lib in (.+); do$", line):
-                    queue += loop[1].split()
-                unknown = re.findall(r"\$\{?_libdir\}?/(?![\w-]+\.sh|\$_lib\b)\S*", line)
-                assert not unknown, f"{name} loads what this test can't follow: {line}"
+                loaded = re.findall(r'(?:^\s*\.|\bbash) "\$_libdir/([\w-]+\.sh)"', line)
+                if re.match(r"\s*for _lib in ", line):
+                    loop = re.fullmatch(r"\s*for _lib in ((?:[\w-]+\.sh ?)+); do", line)
+                    assert loop, f"{name} loads what this test can't follow: {line}"
+                    loaded += loop[1].split()
+                queue += loaded
+                known = loaded or any(re.fullmatch(p, line.strip()) for p in loads_nothing)
+                assert known or "_libdir" not in line, (
+                    f"{name} loads what this test can't follow: {line}"
+                )
         listed = {Path(f).name for f in drift.UNIT_FILES if "/scripts/" in f}
         assert found == listed, self.REMEDY
 
