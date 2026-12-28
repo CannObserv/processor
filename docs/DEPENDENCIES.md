@@ -97,7 +97,7 @@ Ported from broker#112 (#81). `scripts/shellcheck.sh` lints this repo's own shel
 - **Not `.skills/`:** the vendored refresh hook rewrites `doctor.sh` there.
 - A finding in either is an issue on gregoryfoster/skills.
 
-`ci.yml` runs the script over the tree as a step of `lint`. A step, not a job: `deploy.sh`'s `CI_JOBS` gate covers it as is, and a new job would need a `CI_JOBS` entry.
+`ci.yml` runs the script over the tree as a step of `lint`. A step, not a job: `deploy_hooks.sh`'s `CI_JOBS` gate covers it as is, and a new job would need a `CI_JOBS` entry.
 
 A commit runs it over what is staged, along with `ruff check` and `ruff format --check` over staged Python, once the clone opts in:
 
@@ -125,7 +125,7 @@ They call `uv run --frozen --only-group lint`, without the project, so a clone n
 Disclosures arrive without commits: #71's 12 advisories surfaced only because someone ran `uv audit` by hand. Two things read the lock against OSV now:
 
 - **`audit.yml`, the signal.** `.github/workflows/audit.yml` runs `scripts/audit_lock.sh` on every push to `main`, every PR, weekly (`audit.yml`'s cron), and on dispatch (#73, ported from broker#86). A push or PR run is seen by whoever made the change. A scheduled run that finds something is still green, so it notifies nobody (#75).
-- **The weekly window, the human read** (#75, operator 2026-10-26). Each run's after-probe (PATCHING.md § Patching, step 9) runs `uv audit --frozen` on `/srv/processor/live/uv.lock`, the **live** lock, as the lock file's owner, `exedev`, on a copy, never in the tree. It asks OSV live, so a disclosure `audit.yml`'s Monday 14:37Z run saw is read again in the window, which opens 14 h later. The count goes in the run's record, and the operator reads it. `tests/test_patching_knob.py` keeps the units' `WorkingDirectory=`, the knob's `owner` line and `scripts/deploy.sh`'s live link equal, so a refactor can't move the probe off the lock unnoticed.
+- **The weekly window, the human read** (#75, operator 2026-10-26). Each run's after-probe (PATCHING.md § Patching, step 9) runs `uv audit --frozen` on `/srv/processor/live/uv.lock`, the **live** lock, as `nobody` (the lock is root's since #273), on a copy, never in the tree. It asks OSV live, so a disclosure `audit.yml`'s Monday 14:37Z run saw is read again in the window, which opens 14 h later. The count goes in the run's record, and the operator reads it. `tests/test_patching_knob.py` keeps the units' `WorkingDirectory=`, the knob's `owner` line and `scripts/deploy.sh`'s live link equal, so a refactor can't move the probe off the lock unnoticed.
 
 The script and its workflow:
 

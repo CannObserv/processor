@@ -14,8 +14,8 @@ them since #182) and never ``.skills/``
 (the vendored refresh hook rewrites ``doctor.sh`` there with no review).
 ``.githooks/pre-commit`` runs it over what is staged; ``ci.yml``'s ``lint`` job
 over the tree. The hook is per clone and ``--no-verify`` skips it, so CI is the
-enforcement, and a step in ``lint`` keeps ``scripts/deploy.sh``'s ``CI_JOBS``
-gate whole.
+enforcement, and a step in ``lint`` keeps ``scripts/deploy_hooks.sh``'s
+``CI_JOBS`` gate whole.
 
 **No co-core.** Both call ``uv run --frozen --only-group lint``: no project, so
 nothing from the private co-pypi index and no token. ``--no-config`` stood in for
@@ -41,7 +41,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SELECTOR = ROOT / "scripts" / "shellcheck.sh"
 HOOK = ROOT / ".githooks" / "pre-commit"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
-DEPLOY = ROOT / "scripts" / "deploy.sh"
+DEPLOY = ROOT / "scripts" / "deploy_hooks.sh"
 DOC = ROOT / "docs" / "DEPENDENCIES.md"
 VENV_BIN = Path(sys.executable).parent
 
@@ -144,6 +144,7 @@ class TestTheSelector:
         assert taken == _own_scripts()
         assert {
             "scripts/deploy.sh",
+            "scripts/deploy_hooks.sh",
             "scripts/audit_lock.sh",
             "scripts/co-pypi.sh",
             "scripts/shellcheck.sh",
@@ -172,8 +173,11 @@ class TestTheSelector:
         assert _calls(log) == []
 
     def test_every_disable_gives_its_reason(self):
-        """A ``# shellcheck disable=`` that stays says why, on its own line."""
-        for path in sorted(_own_scripts()):
+        """A ``# shellcheck disable=`` that stays says why, on its own line. Not in the
+        installed deploy core, which is linted here and never edited (#273)."""
+        core = "scripts/deploy.sh"
+        assert "# deploying-releases-core: version" in (ROOT / core).read_text()
+        for path in sorted(_own_scripts() - {core}):
             for n, line in enumerate((ROOT / path).read_text().splitlines(), 1):
                 if "shellcheck disable=" in line:
                     assert re.search(r"disable=SC\d+(,SC\d+)* # \S", line), f"{path}:{n}"
@@ -281,11 +285,11 @@ class TestTheHook:
 
 class TestTheWiring:
     def test_ci_runs_it_as_a_step_of_lint(self):
-        """A step of a job ``scripts/deploy.sh``'s ``CI_JOBS`` requires green, so
-        its gate covers the lint with no new entry; test_deploy.py holds
+        """A step of a job ``scripts/deploy_hooks.sh``'s ``CI_JOBS`` requires green,
+        so the gate covers the lint with no new entry; tests/deploy/ holds
         ``CI_JOBS`` to ``ci.yml``."""
         required = re.search(r"^CI_JOBS=\((.*)\)$", DEPLOY.read_text(), re.M)
-        assert required, "deploy.sh names its jobs in CI_JOBS=(...)"
+        assert required, "deploy_hooks.sh names its jobs in CI_JOBS=(...)"
         assert "lint" in required.group(1).split()
         steps = yaml.safe_load(CI_WORKFLOW.read_text())["jobs"]["lint"]["steps"]
         runs = [step.get("run") for step in steps]

@@ -1,83 +1,76 @@
 #!/usr/bin/env bash
-# Deploy processor: build a release from a pushed commit, switch, verify (#2).
+# deploying-releases-core: version 3
+# deploying-releases-core-sha256: 7df51c352c928d069545ead274fae5f0f61cf5068e3373ff1a0a0ff8711c9232
 #
-#   scripts/deploy.sh [<ref>]            <ref> on origin/main, CI green; default origin/main
-#   scripts/deploy.sh --skip-ci [<ref>]  without asking CI: an emergency, logged
+# The cohort's one release-deploy core (gregoryfoster/skills#372), installed by
+# deploying-releases' install.sh. Do not edit it here: configure it in
+# scripts/deploy_hooks.sh, and upgrade it with install.sh, reviewing the diff.
+#
+#   scripts/deploy.sh [<ref>]                every target the release's units run; <ref> on origin/main, default origin/main
+#   scripts/deploy.sh --target <t> [<ref>]   one target, live or dev; dev also takes a commit on a pushed branch
+#   scripts/deploy.sh --skip-ci [<ref>]      without asking CI: an emergency, journaled
+#   scripts/deploy.sh --build-only [<ref>]   build releases/<sha12> and stop: nothing switched
+#   scripts/deploy.sh --no-restart [<ref>]   units not enabled yet: switch and install units, restart nothing
+#   scripts/deploy.sh --verify [<ref>]       restart and verify every unit of each target, as if its link moved
 #   scripts/deploy.sh --help
 #
-# A rollback is a deploy of the previous build: scripts/deploy.sh <old build>.
-# Gated the same way (#34).
+# Exits 0 when deployed and verified (or built, with --build-only); 1 when
+# refused, or failed and switched back to a build that answers; 4 when a target
+# is left on a build that does not answer.
 #
-# Only once the commit's CI passed: its push run on main and every job in it
-# green, lint and test among them, asked of GitHub before anything is built
-# (#34, as status#11; docs/DEPLOYMENT.md § The CI gate).
+# Extracted from CannObserv/broker's scripts/deploy.sh at bbf1c72f, which took
+# CannObserv/processor's (a CI gate, a unit install) and CannObserv/status's
+# root-owned releases (status#14). The units run <root>/live, or <root>/dev: a
+# link into releases/<sha12>, a read-only `git archive` of one commit with its
+# own venv, owned by root. Nothing done in a checkout reaches a unit until this
+# script puts it there.
 #
-# The cohort's release standard (broker#22), as CannObserv/status#9 shipped it
-# (its spec's R1-R13; docs/DEPLOYMENT.md says where processor differs). The unit
-# runs /srv/processor/live, a symlink into releases/<build>: a read-only
-# `git archive` of one commit on origin/main, with its own venv. Nothing done in
-# a checkout reaches the unit until this script puts it there.
+# A unit's target is its WorkingDirectory=: <root>/live is live, <root>/dev is
+# dev, and a repo with no dev unit has no dev target. Per target, dev first:
+#   0. preflight: not root, a checkout, the root root's alone, the lock
+#   1. resolve the commit; ask GitHub whether its CI passed (CI=github, as
+#      CI_AUTH says), a merge commit merge-check skipped on its pull request
+#      run's tested tree
+#   2. build releases/<sha12> once (or reuse it): archive SERVICE_DIR, uv sync
+#      --locked through UV_WRAPPER, build_extra, REQUIRED_ARTIFACTS, the import
+#      probe, read-only, root's, REVISION last, post_build_check
+#   3. refuse a unit whose User= does not exist; pre_switch_check <target>
+#   4. migrate <target>, before the switch: migrations are expand-only
+#   5. switch the link (rename(2)); install the target's units that differ, one
+#      daemon-reload, each checked as loaded
+#   6. restart each long-running unit that is enabled or active and runs the
+#      target; timers are never forced
+#   7. verify each unit this deploy changed: the verify hook, or, for a
+#      restarted unit it has no check for, its new process on the new release
+#   8. on failure, switch back, units too, restart, and prove the old build
+#   9. verified: enable ENABLE_NEW units this deploy added; post_verify;
+#      compare host configs (never installed); prune to KEEP plus every link
 #
-# In this order:
-#   0. ask GitHub whether the commit's CI passed (unless --skip-ci)
-#   1. build releases/<build> (or reuse it): archive, uv sync through the
-#      checkout's scripts/co-pypi.sh (co-core from the co-pypi index, each file
-#      held to the lock's sha256; #121), REVISION last, read-only
-#   2. switch the link (rename(2), atomic), then install each unit under deploy/
-#      from the release when it differs from the installed copy (#35)
-#   3. restart processor (it lets the in-flight command finish: up to
-#      TimeoutStopSec=240)
-#   4. verify: the new process logs `starting` with this build and
-#      child_containment required, then `consuming`; then the smoke run, as the
-#      service user with the unit's environment, credential and sandboxing
-#      (scripts/smoke_scratch_bus.py: the scratch bus, the production bucket)
-#   5. on failure, switch back, units too, restart, and prove the old build the
-#      same way; on success, enable a timer this deploy installed new
-#
-# Runs as exedev; sudo for systemctl, systemd-run and the unit files only. Exits
-# 0 when verified, 4 when processor is left on a build that did not answer (no
-# rollback possible, the old build failed too, or a signal after the switch), 1
-# otherwise. The verdict is journaled (journalctl -t processor-deploy, #93).
+# Runs as the deploy user (exedev), and sudo -n for every write under the root,
+# the unit files and systemctl: a password prompt would hang the deploy
+# holding its lock, so it is a refusal instead. Root ownership is no boundary
+# against a user who can sudo anything; what it buys is that changing what a
+# unit runs takes sudo, which journals the command.
 set -euo pipefail
 
-ROOT="${PROCESSOR_DEPLOY_ROOT:-/srv/processor}"
-ETC="${PROCESSOR_DEPLOY_ETC:-/etc}"
-KEEP="${PROCESSOR_DEPLOY_KEEP:-5}"
-# Past the unit's TimeoutStopSec=240: a restart waits for the in-flight command.
-VERIFY_SECONDS="${PROCESSOR_DEPLOY_VERIFY_SECONDS:-300}"
-# The system interpreter: the service user has no home and cannot read
-# /home/exedev, so a uv-managed Python under ~/.local/share/uv would not start.
-PYTHON="${PROCESSOR_DEPLOY_PYTHON:-/usr/bin/python3.12}"
-# CI takes about 3 minutes; a run still going after this is wedged or queued behind one.
-CI_WAIT_SECONDS="${PROCESSOR_DEPLOY_CI_WAIT_SECONDS:-600}"
-CI_POLL_SECONDS="${PROCESSOR_DEPLOY_CI_POLL_SECONDS:-30}"
-# The jobs a run must have, which tests/test_deploy.py holds ci.yml to; every
-# job a run lists must pass too, named here or not (status#11, CR 6).
-CI_JOBS=(lint test)
-GITHUB_API="https://api.github.com/repos/CannObserv/processor"
-UNIT=processor
-UNIT_DIR="$ETC/systemd/system"
-SMOKE_UNIT=processor-smoke
-# deploy/<file>=<path under /etc>, compared after a deploy, never installed.
-# tests/test_units.py holds every file under deploy/ to being the unit, one of
-# these, or a script.
-HOST_CONFIGS=(
-  "tailscaled.service.d/90-processor-oom.conf=systemd/system/tailscaled.service.d/90-processor-oom.conf"
-  "apt/nodesource.sources=apt/sources.list.d/nodesource.sources"
-  "apt/nodesource.pref=apt/preferences.d/nodesource.pref"
-  "apt/tailscale.pref=apt/preferences.d/tailscale.pref"
-  "needrestart.conf.d/processor.conf=needrestart/conf.d/processor.conf"
-  "disk-gc/disk-gc.conf=cannobserv/disk-gc/disk-gc.conf"
-)
+((BASH_VERSINFO[0] >= 4)) || {
+  echo "deploy: needs bash 4 or later, not $BASH_VERSION" >&2
+  exit 1
+}
+
+# Line 2's version, which install.sh reads; held equal by the skill's tests.
+CORE_VERSION=3
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HOOKS="$SRC/scripts/deploy_hooks.sh"
+TAG=deploy
 
 note() { echo "deploy: $*" >&2; }
-# Said and journaled: what a verify proved outlives the deploy's terminal (#93,
-# broker#122). A journal that refuses never fails a deploy.
+# Said and journaled: what a verify proved outlives a detached deploy's log.
 say() {
   note "$*"
-  logger -t processor-deploy "$*" || true
+  logger -t "$TAG" "$*" || true
 }
+journal() { logger -t "$TAG" "$*" || true; }
 die() {
   note "$*"
   exit 1
@@ -87,15 +80,42 @@ dead() {
   exit 4
 }
 
-usage() { sed -n '4,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() {
+  cat <<'EOF'
+scripts/deploy.sh [<ref>]                every target the release's units run; <ref> on origin/main, default origin/main
+scripts/deploy.sh --target <t> [<ref>]   one target, live or dev; dev also takes a commit on a pushed branch
+scripts/deploy.sh --skip-ci [<ref>]      without asking CI: an emergency, journaled
+scripts/deploy.sh --build-only [<ref>]   build releases/<sha12> and stop: nothing switched
+scripts/deploy.sh --no-restart [<ref>]   units not enabled yet: switch and install units, restart nothing
+scripts/deploy.sh --verify [<ref>]       restart and verify every unit of each target, as if its link moved
+scripts/deploy.sh --help
+
+Configured in scripts/deploy_hooks.sh. Exits 0 when deployed and verified, 1
+when refused or switched back to a build that answers, 4 when a target is left
+on a build that does not answer.
+EOF
+}
 
 skip_ci=0
+build_only=0
+no_restart=0
+force_verify=0
+only_target=""
 ref=""
 while (($#)); do
   case "$1" in
     --skip-ci) skip_ci=1 ;;
+    --build-only) build_only=1 ;;
+    --no-restart) no_restart=1 ;;
+    --verify) force_verify=1 ;;
+    --target)
+      (($# > 1)) || die "--target needs live or dev"
+      only_target="$2"
+      shift
+      ;;
     -h | --help)
       usage
+      echo "deploying-releases core, version $CORE_VERSION"
       exit 0
       ;;
     -*) die "unknown flag $1 (see --help)" ;;
@@ -106,125 +126,341 @@ while (($#)); do
   esac
   shift
 done
+case "$only_target" in "" | live | dev) ;; *) die "--target is live or dev, not $only_target" ;; esac
+((!(force_verify && (no_restart || build_only)))) || die "--verify restarts and verifies: not with --no-restart or --build-only"
 ref="${ref:-origin/main}"
 
-# Releases belong to exedev and are read-only; the unit's user reads them and
-# can never make them writable again (#2).
-[[ "$(id -u)" -eq 0 ]] && die "run as exedev, not root; the script sudoes for systemctl itself"
+# --- configuration -----------------------------------------------------------
+#
+# The defaults, then the repo's scripts/deploy_hooks.sh over them. Every hook a
+# repo leaves undefined keeps the default here: nothing to do, or, for verify,
+# "no check for this unit".
+
+PROJECT=""
+SERVICE_DIR=.
+UNITS_DIR=deploy
+CI=github
+CI_AUTH=anonymous
+CI_WORKFLOW=ci.yml
+GITHUB_REPO=""
+CI_JOBS=()
+PYTHON=/usr/bin/python3.12
+UV_WRAPPER=""
+SOURCE_DIRS=(src)
+IMPORT_MODULES=()
+REVISION_PROBE=""
+REQUIRED_ARTIFACTS=()
+HOST_CONFIGS=()
+DERIVED_CONFIGS=()
+ENABLE_NEW=()
+KEEP=5
+
+build_extra() { :; }
+post_build_check() { :; }
+pre_switch_check() { :; }
+migrate() { :; }
+verify() { return 2; }
+post_verify() { :; }
+
+[[ -f "$HOOKS" ]] || die "$HOOKS is missing: the core reads its configuration there (deploying-releases)"
+# The consumer's own file, which this repo does not have to follow.
+# shellcheck source=/dev/null
+source "$HOOKS"
+
+[[ "$PROJECT" =~ ^[a-z][a-z0-9-]*$ ]] ||
+  die "PROJECT=${PROJECT:-nothing} in $HOOKS is not a unit prefix (lowercase, digits, hyphens)"
+TAG="$PROJECT-deploy"
+P="$(tr 'a-z-' 'A-Z_' <<<"$PROJECT")"
+# <P>_DEPLOY_<NAME>, or the default: the path seams are the tests'.
+knob() {
+  local name="${P}_DEPLOY_$1"
+  printf '%s' "${!name:-$2}"
+}
+ROOT="$(knob ROOT "/srv/$PROJECT")"
+# Prefixed to every installed path: a test's tree, nothing on the host.
+HOST="$(knob HOST "")"
+PROC="$HOST/proc"
+KEEP="$(knob KEEP "$KEEP")"
+PYTHON="$(knob PYTHON "$PYTHON")"
+# CI takes minutes; a run still going after this is wedged or queued behind one.
+CI_WAIT_SECONDS="$(knob CI_WAIT_SECONDS 600)"
+CI_POLL_SECONDS="$(knob CI_POLL_SECONDS 30)"
+# How long a restarted unit or an HTTP check has to answer.
+VERIFY_SECONDS="$(knob VERIFY_SECONDS 120)"
+# A timer's next natural tick, for verify_next_tick.
+TICK_SECONDS="$(knob TICK_SECONDS 900)"
+# A oneshot already running, for verify_forced_run to wait out.
+RUN_WAIT_SECONDS="$(knob RUN_WAIT_SECONDS 660)"
+POLL_SECONDS="$(knob POLL_SECONDS 10)"
+UNIT_DIR="$HOST/etc/systemd/system"
+
+# Whole numbers, or refused before anything runs: bash arithmetic on "5x" is an
+# error that would otherwise end a verified deploy at the prune.
+for name in KEEP CI_WAIT_SECONDS CI_POLL_SECONDS VERIFY_SECONDS TICK_SECONDS RUN_WAIT_SECONDS POLL_SECONDS; do
+  [[ "${!name}" =~ ^[0-9]+$ ]] || die "${P}_DEPLOY_$name=${!name} is not a whole number"
+done
+case "$CI" in
+  github)
+    [[ "$GITHUB_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
+      die "CI=github needs GITHUB_REPO=<owner>/<repo> in $HOOKS"
+    ;;
+  none) ;;
+  *) die "CI=$CI in $HOOKS is github or none" ;;
+esac
+case "$CI_AUTH" in anonymous | gh | token) ;; *) die "CI_AUTH=$CI_AUTH in $HOOKS is anonymous, gh or token" ;; esac
+# CI_AUTH=token (#845): the gate's, below. Kept from every child from here on,
+# but git fetch, whose credential helper may be gh, which reads GH_TOKEN.
+[[ "$CI_AUTH" != token ]] || export -n DEPLOY_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN
+[[ "$SERVICE_DIR" != /* && "$SERVICE_DIR" != *..* ]] || die "SERVICE_DIR=$SERVICE_DIR must be a path inside the repo"
+
+# exedev builds, and root only takes the finished release. Built by root, uv
+# would use root's cache, and no write under the root would need sudo.
+[[ "$(id -u)" -ne 0 ]] || die "run as the deploy user, not root; the script sudoes where it needs to"
 
 # A release has a copy of this script and no .git to build from.
 git -C "$SRC" rev-parse --git-dir >/dev/null 2>&1 ||
-  die "run from a checkout (~/processor/scripts/deploy.sh); $SRC is not one"
+  die "run from a checkout (<checkout>/scripts/deploy.sh); $SRC is not one"
+# Hooks run from the checkout, whether this run builds the release or reuses it.
+cd "$SRC" || die "cannot enter the checkout $SRC"
 
-[[ -d "$ROOT" ]] ||
-  die "$ROOT does not exist. Once: sudo install -d -o exedev -g exedev -m 755 $ROOT"
-# co-core is private: the release's uv sync reads the co-pypi index through this
-# checkout's wrapper, which mints the reader's token for that one uv (#121).
-CO_PYPI="$SRC/scripts/co-pypi.sh"
-[[ -f "$CO_PYPI" ]] || die "$CO_PYPI is missing; run from a checkout of #121 or later"
+[[ -d "$ROOT" ]] || die "$ROOT does not exist. Once: sudo install -d -o root -g root -m 755 $ROOT"
 
-exec 9>"$ROOT/.deploy.lock"
-flock -n 9 || die "another deploy is running (it holds $ROOT/.deploy.lock)"
+wrap=()
+if [[ -n "$UV_WRAPPER" ]]; then
+  [[ -f "$SRC/$UV_WRAPPER" ]] || die "UV_WRAPPER=$UV_WRAPPER is not in this checkout ($SRC)"
+  wrap=(bash "$SRC/$UV_WRAPPER")
+fi
 
-# The installed units this deploy replaces, kept for a switch back.
-backup="$(mktemp -d "${TMPDIR:-/tmp}/processor-deploy.XXXXXX")"
-trap 'rm -rf "$backup" || :' EXIT
+# Root's, and writable by root alone: a link is only as safe as its directory,
+# and the deploy user could otherwise repoint live with ln (status#14).
+roots_alone() { # <dir>
+  local mode
+  # A link's own mode is 777.
+  [[ ! -L "$1" ]] || die "$1 is a link; it must be the directory itself"
+  [[ "$(stat -c %u:%g -- "$1")" == 0:0 ]] ||
+    die "$1 is not root:root, so the deploy user can change what the units run." \
+      "Once: sudo chown root:root $1"
+  mode="$(stat -c %a -- "$1")"
+  ((!(8#$mode & 8#022))) || die "$1 is writable by more than root. Once: sudo chmod 755 $1"
+}
+roots_alone "$ROOT"
+# -L too: -e is false for a link to nowhere, which install -d cannot make.
+[[ ! -e "$ROOT/releases" && ! -L "$ROOT/releases" ]] || roots_alone "$ROOT/releases"
 
-# Ended by a signal (Ctrl-C, or an agent's tool call timing out: CI can take
-# CI_WAIT_SECONDS, then a restart and the verify VERIFY_SECONDS, twice on a
-# switch back), say where it stopped and what live names, in the journal too
-# (#93, as broker d52d292). A signal to the process group ends the step in
-# progress; this runs when it has. SIGKILL leaves only `live -> <build>`.
+# The root directory itself: the deploy user cannot create a lock file in it.
+exec 9<"$ROOT"
+flock -n 9 || die "another deploy is running (it holds the lock on $ROOT)"
+
+# Left set in a shell, a path seam retargets a real deploy: each that is not
+# the host's default is said, and journaled.
+seams=""
+[[ "$ROOT" == "/srv/$PROJECT" ]] || seams+=" ${P}_DEPLOY_ROOT=$ROOT"
+[[ -z "$HOST" ]] || seams+=" ${P}_DEPLOY_HOST=$HOST"
+[[ -z "$seams" ]] || say "paths that are not the host's:$seams"
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/$PROJECT-deploy.XXXXXX")"
+keep_units=""
+cleanup() {
+  if [[ -n "$keep_units" ]] && [[ -n "$(units_touched "$keep_units" 2>/dev/null)" ]]; then
+    note "the units this deploy replaced are kept in $work/$keep_units/units, and the ones it added" \
+      "are named in $work/$keep_units/units.added: put them back by hand (sudo install -m 644, daemon-reload)"
+  else
+    # `|| :`: under set -e a failing command in the trap would replace the exit status.
+    rm -rf "$work" || :
+  fi
+}
+trap cleanup EXIT
+
+# Ended by a signal (Ctrl-C, or an agent's tool call timing out), say where it
+# stopped and what the link names, in the journal too.
 stage="before the switch"
+current=""
+# The targets this run already put on the build, for a message that stops later.
+done_targets=""
 interrupted() {
   trap - INT TERM HUP
-  local now msg timers
+  local now
   case "$stage" in
-    "before the switch") die "interrupted before the switch; nothing switched" ;;
-    "after the verify"*)
-      msg="interrupted $stage; live is on ${build:-?}, verified"
-      # A new timer left disabled stays so: no later deploy counts it as new (CR 2).
-      # Most deploys add none, and then there is no enable to name (CR 5).
-      if [[ "$stage" == *"enabling new timers" ]]; then
-        timers="$(grep '\.timer$' "$backup/units.added" 2>/dev/null | tr '\n' ' ')" || timers=""
-        if [[ -n "$timers" ]]; then
-          msg+=". A timer it installed may not be enabled, and no deploy will enable it:"
-          msg+=" sudo systemctl enable --now ${timers% }"
-        fi
-      fi
-      # Journaled first: a hung-up terminal fails the note under set -e (CR 1).
-      logger -t processor-deploy "$msg" || true
-      note "$msg" || :
-      exit 0
+    "before the switch")
+      [[ -n "$done_targets" ]] ||
+        die "interrupted before the switch; nothing switched"
+      journal "interrupted before switching $current; already on ${build:-?}:$done_targets"
+      die "interrupted before switching $current, which is unchanged; already on ${build:-?}:$done_targets"
       ;;
+    "while pruning") note "interrupted while pruning; every target is verified" && exit 0 ;;
   esac
-  now="$(readlink "$ROOT/live" 2>/dev/null)" || now="nothing"
-  logger -t processor-deploy "interrupted on ${build:-?} $stage: live -> $now, unverified" || true
-  dead "interrupted on ${build:-?} $stage: live -> $now, unverified. Deploy again, or deploy" \
-    "the build it should run: scripts/deploy.sh <build> (journalctl -t processor-deploy -n 20)"
+  now="$(readlink "$ROOT/$current" 2>/dev/null)" || now="nothing"
+  journal "interrupted on ${build:-?} $stage: $current -> $now, unverified"
+  dead "interrupted on ${build:-?} $stage: $current -> $now, unverified. Deploy again, or deploy" \
+    "the build it should run: scripts/deploy.sh <sha12> (journalctl -t $TAG -n 20)"
 }
 trap interrupted INT TERM HUP
 
-# --- which commit ----------------------------------------------------------
+# --- hooks -------------------------------------------------------------------
+#
+# A hook runs in a subshell with errexit on, so a failing command in it is its
+# failure. Never as `hook ... || ...` or under an `if`: bash ignores errexit in
+# everything such a command runs, the subshell included, so callers read
+# HOOK_RC instead.
+HOOK_RC=0
+hook() { # <hook> [<arg>...]
+  set +e
+  (
+    set -e
+    "$@"
+  )
+  HOOK_RC=$?
+  set -e
+  return 0
+}
 
-git -C "$SRC" fetch --quiet --prune origin
+# --- which commit ------------------------------------------------------------
+
+(
+  [[ "$CI_AUTH" != token ]] || export GH_TOKEN GITHUB_TOKEN
+  git -C "$SRC" fetch --quiet --prune origin
+)
+
+# CI_AUTH=token: DEPLOY_GITHUB_TOKEN, else GH_TOKEN, to a file curl reads the
+# header from, so it is never on a command line. Then each is unset, and the
+# value never copied to a variable: a hook's subshell would have that too. No
+# token is a refusal, never an anonymous request.
+# Not traced either: bash -x would print it.
+token_file=""
+token_var=""
+traced=0
+[[ $- != *x* ]] || traced=1
+{ set +x; } 2>/dev/null
+if [[ "$CI_AUTH" == token ]]; then
+  if [[ "$CI" == github ]] && ((!skip_ci)); then
+    if [[ -n "${DEPLOY_GITHUB_TOKEN:-}" ]]; then
+      token_var=DEPLOY_GITHUB_TOKEN
+    elif [[ -n "${GH_TOKEN:-}" ]]; then
+      token_var=GH_TOKEN
+    else
+      die "CI_AUTH=token in $HOOKS, and neither DEPLOY_GITHUB_TOKEN nor GH_TOKEN is set in this shell," \
+        "so GitHub was not asked about CI. Nothing was built. Set one (Actions: read on $GITHUB_REPO is enough)."
+    fi
+    # Printable, in one run: a stray CR or newline would end the header early. A
+    # glob, not =~, which would leave the token in BASH_REMATCH for every hook.
+    [[ "${!token_var}" != *[![:graph:]]* ]] ||
+      die "$token_var is not a token (a blank, a stray CR or a newline in it), so GitHub was not asked" \
+        "about CI. Nothing was built."
+    token_file="$work/github-auth"
+    (umask 077 && printf 'Authorization: Bearer %s\n' "${!token_var}" >"$token_file") ||
+      die "cannot write $token_file; nothing was built"
+  fi
+  unset DEPLOY_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN
+fi
+((!traced)) || set -x
 sha="$(git -C "$SRC" rev-parse --verify --quiet "${ref}^{commit}")" || die "cannot resolve $ref"
-git -C "$SRC" merge-base --is-ancestor "$sha" origin/main ||
-  die "$ref ($sha) is not on origin/main; only a pushed main commit is deployed"
+on_main=0
+git -C "$SRC" merge-base --is-ancestor "$sha" origin/main && on_main=1
+if ((!on_main)); then
+  [[ -n "$(git -C "$SRC" branch -r --contains "$sha" 2>/dev/null)" ]] ||
+    die "$ref ($sha) is on no pushed branch; only a pushed commit is deployed"
+  [[ "$only_target" == dev ]] ||
+    die "$ref ($sha) is not on origin/main; only dev takes a branch commit: --target dev"
+fi
 build="$(git -C "$SRC" rev-parse --short=12 "$sha")"
 release="$ROOT/releases/$build"
 
-# --- CI (#34) --------------------------------------------------------------
+# --- CI ----------------------------------------------------------------------
 #
-# CannObserv/status's gate (status#11), ported: its CR numbers are status#11's.
-# Asked before anything is built, so a refusal changes nothing. Rollbacks too:
-# a kept release proves it was built, not that its CI passed; --skip-ci is the
-# escape when GitHub cannot answer.
+# CannObserv/status's gate (status#11), as processor and broker carry it. Asked
+# before anything is built, so a refusal changes nothing. Rollbacks too: a kept
+# release proves it was built, not that its CI passed; --skip-ci is the escape
+# when GitHub cannot answer.
 
-# Unauthenticated: the repo is public, and 60 requests an hour per address
-# covers a deploy's 2 (22 waiting the full 600 s). No token, so none to store.
-# A refusal (rate limit, outage, no answer) never passes.
-github() { # <path>: GitHub's JSON answer, or a refusal naming GitHub's message
-  local out
-  if out="$(curl -sS --fail-with-body --max-time 10 \
-    -H 'Accept: application/vnd.github+json' "$GITHUB_API/$1")"; then
-    # A JSON object, or refused: jq reads an empty body as no input at all,
-    # prints nothing and exits 0, so an empty jobs answer listed no failed job
-    # and passed (#34 CR 5).
+asked_as() { # how GitHub was asked, for the journal: never the token, only its variable
+  case "$CI_AUTH" in
+    token) echo "asked with $token_var" ;;
+    gh) echo "asked with gh's login" ;;
+    *) echo "asked anonymously" ;;
+  esac
+}
+
+# Which budget ran out, or that the token was refused: what a refusal is for.
+# GitHub's error body carries its status.
+why_refused() { # <message> <status>
+  if [[ "${1,,}" == *"secondary rate limit"* ]]; then
+    echo "That is a limit on bursts of requests: deploy again in a few minutes."
+  elif [[ "${1,,}" == *"rate limit"* ]]; then
+    case "$CI_AUTH" in
+      # Counted per account, so another of its tokens is no way out.
+      token) echo "That is the hourly budget of the account behind $token_var, all its tokens together: deploy again after it resets." ;;
+      anonymous)
+        echo "Anonymous requests share 60 an hour with every host behind the same outbound address:" \
+          "set CI_AUTH=token in $HOOKS, or deploy again after the reset."
+        ;;
+    esac
+  elif [[ "$CI_AUTH" == token && "$2" =~ ^(401|403)$ ]]; then
+    echo "That is $token_var itself: expired, revoked, or without Actions: read on $GITHUB_REPO. Replace it."
+  elif [[ "$CI_AUTH" == token && "$2" == 404 ]]; then
+    echo "Either $token_var cannot read $GITHUB_REPO, or it has no CI_WORKFLOW=$CI_WORKFLOW."
+  fi
+}
+
+github() { # <path under repos/<repo>/>: GitHub's JSON answer, or a refusal naming its message
+  local out why rc=0 auth=()
+  if [[ "$CI_AUTH" == gh ]]; then
+    # A repo .env's fine-grained PAT gets 403 on Actions: gh's own login instead.
+    out="$(env -u GH_TOKEN -u GITHUB_TOKEN gh api -H 'Accept: application/vnd.github+json' \
+      "repos/$GITHUB_REPO/$1")" || rc=$?
+  else
+    # anonymous: a public repo, and 60 requests an hour, which every host behind
+    # the same outbound address shares (#845). token: 5,000, its account's.
+    [[ -z "$token_file" ]] || auth=(-H "@$token_file")
+    out="$(curl -sS --fail-with-body --max-time 10 "${auth[@]}" \
+      -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPO/$1")" || rc=$?
+  fi
+  if ((rc == 0)); then
+    # A JSON object, or refused: jq reads an empty body as no input at all.
     jq -e 'type == "object"' <<<"$out" >/dev/null 2>&1 ||
       die "GitHub's answer about $build's CI is not the JSON expected; nothing was built." \
         "Deploy again later, or pass --skip-ci."
     printf '%s\n' "$out"
     return
   fi
+  why="$(jq -r '.status // empty' <<<"$out" 2>/dev/null)" || why=""
   out="$(jq -r '.message // empty' <<<"$out" 2>/dev/null)" || out=""
-  die "GitHub did not answer about $build's CI.${out:+ GitHub says: $out}" \
+  why="$(why_refused "$out" "$why")"
+  # A cause with a remedy of its own: --skip-ci is not it.
+  [[ -z "$why" ]] || die "GitHub did not answer about $build's CI. GitHub says: ${out%.}. $why Nothing was built."
+  die "GitHub did not answer about $build's CI.${out:+ GitHub says: ${out%.}.}" \
     "Nothing was built; deploy again later, or pass --skip-ci."
 }
 
-# The run that decides: the newest push run of ci.yml on main for exactly this
-# commit. Every FF merge also has a pull_request run on the same SHA, and a
-# dispatch adds a workflow_dispatch one; check runs cannot tell them apart. A
-# re-run counts, since a run reports its latest attempt.
-push_run() { # the run as JSON, or nothing
-  jq -c --arg sha "$sha" '[.workflow_runs[]
-    | select(.head_sha == $sha and .event == "push" and .head_branch == "main")]
+# The run that decides: the newest push run of CI_WORKFLOW for exactly this
+# commit, on main for a main commit. A re-run counts: a run reports its latest
+# attempt.
+push_run() {
+  jq -c --arg sha "$sha" --argjson main "$on_main" '[.workflow_runs[]
+    | select(.head_sha == $sha and .event == "push" and ($main == 0 or .head_branch == "main"))]
     | max_by(.created_at) // empty' ||
-    die "GitHub's answer about $build's CI runs is not the JSON expected; nothing was built"
+    die "GitHub's answer about $build's CI runs is not the JSON expected; nothing was built." \
+      "Deploy again later, or pass --skip-ci."
 }
 
-# Waits for the run, bounded. A commit behind origin/main's tip with no run is
-# refused at once: GitHub runs CI on the newest commit of each push only, so it
-# will not get one, unless it was pushed seconds ago with another push after it.
-# An FF merge pushes a PR's every commit, and only its tip has a run.
+# Waits for the run, bounded. Two main commits never get one, so they are
+# refused at once: one behind origin/main's tip (GitHub runs CI on the newest
+# commit of each push only), and one a workflow pushed (GitHub never runs CI
+# for a push made with GITHUB_TOKEN).
 finished_run() {
-  local deadline=$((SECONDS + CI_WAIT_SECONDS)) tip run state url left
+  local deadline=$((SECONDS + CI_WAIT_SECONDS)) tip run state url left committer query
   tip="$(git -C "$SRC" rev-parse origin/main)"
+  committer="$(git -C "$SRC" log -1 --format=%cn "$sha")"
+  query="actions/workflows/$CI_WORKFLOW/runs?head_sha=$sha&event=push&per_page=100"
+  ((!on_main)) || query+="&branch=main"
   while :; do
-    run="$(github "actions/workflows/ci.yml/runs?head_sha=$sha&event=push&branch=main&per_page=100" | push_run)" ||
-      exit 1
+    run="$(github "$query" | push_run)" || exit 1
     left=$((deadline - SECONDS))
-    if [[ -z "$run" && "$sha" != "$tip" ]]; then
+    if [[ -z "$run" && "$committer" == "github-actions[bot]" ]]; then
+      die "no CI run for $build, pushed by a workflow ($committer): GitHub never runs CI for a" \
+        "push made with GITHUB_TOKEN. Deploy the commit under it," \
+        "scripts/deploy.sh $(git -C "$SRC" rev-parse --short=12 "$sha^"), or pass --skip-ci." \
+        "Nothing was built."
+    elif [[ -z "$run" && "$on_main" == 1 && "$sha" != "$tip" ]]; then
       die "no CI run for $build as a push to main. GitHub runs CI on the newest commit of each push" \
         "only: deploy that one, or pass --skip-ci. Pushed in the last minute, with another push" \
         "after it? Its run may not be listed yet: deploy again shortly. Nothing was built."
@@ -249,97 +485,277 @@ finished_run() {
   done
 }
 
+# --- the tested tree (#776) ---
+#
+# #537 step 11's template skips a merge commit's jobs when a pull request's run
+# already tested its tree: merge-check passes, and every job reading its output
+# is skipped. That run passes here on the evidence alone, read again, never on
+# merge-check's word: the rule init-project-fastapi's ci_tested.sh applies and
+# coordinating-epics' verify-ci reads. The workflow isn't read (no YAML here),
+# so the shape is strict: every job besides merge-check skipped. A run with
+# some jobs run and some skipped is refused.
+GATE_JOB=merge-check
+TREE_CANDIDATES=3
+
+# A pull_request run's jobs as the evidence: "ok", or why not. Every job passed
+# but $gate, which may skip, and one besides it ran; each job in $skipped (the
+# push run's) is there, by
+# name, a matrix leg "name (...)" or a reusable workflow's "name / ..."; and a
+# step is named "tested tree <$tree>". Held to the other two readers by
+# gregoryfoster/skills' shared-verdict test, which runs this program.
+# A jq program: its $names are jq's, never the shell's.
+# shellcheck disable=SC2016
+TREE_VERDICT='
+  def runs_as($s): . == $s or startswith($s + " (") or startswith($s + " / ");
+  [ .jobs[] | select(.conclusion as $c
+      | if .name == $gate then ($c != "skipped" and $c != "success") else $c != "success" end)
+      | "\(.name) (\(.conclusion // .status))" ] as $bad
+  | [ .jobs[].name | strings ] as $names
+  | [ $skipped[] | select(. as $s | any($names[]; runs_as($s)) | not) ] as $absent
+  | [ .jobs[].steps[]?.name | strings | select(startswith("tested tree "))
+      | ltrimstr("tested tree ") ] as $stated
+  | if ($bad | length) > 0 then "jobs " + ($bad | join(", "))
+    elif ([.jobs[] | select(.name != $gate)] | length) == 0 then "no job besides \($gate) ran"
+    elif ($absent | length) > 0 then "no " + ($absent | join(", ")) + " in the run"
+    elif ($stated | length) == 0 then "no job states a tested tree"
+    elif ($stated | any(. == $tree) | not) then "tested tree \($stated[0][:12]), not \($tree[:12])"
+    else "ok" end'
+
+# The evidence for a push run merge-check skipped: "<PR run url> (tree <12>)",
+# or a refusal naming every reason. The commit is a merge; its second parent,
+# the PR's head, has a pull_request run of CI_WORKFLOW from GITHUB_REPO (not a
+# fork), completed and green, whose jobs TREE_VERDICT accepts. The newest
+# TREE_CANDIDATES are read. One pass, no wait: merge-check could cite only a
+# run already finished. It costs 1 + up to 3 requests.
+# A jobs answer is one page of 100: a job past it, run or failed, would go
+# unseen, so a longer run is never evidence (CR 4568).
+one_page() { # <jobs answer> <whose> <push run url>
+  local total
+  total="$(jq -r '(.total_count // (.jobs | length)) - (.jobs | length)' <<<"$1")" ||
+    die "GitHub's answer about $2's jobs is not the JSON expected; nothing was built." \
+      "Deploy again later, or pass --skip-ci."
+  ((total <= 0)) ||
+    die "$2 lists $(jq -r .total_count <<<"$1") jobs, more than the one page of 100 read; its" \
+      "$GATE_JOB skip is not read. Nothing was built; pass --skip-ci, saying why. Run: $3"
+}
+
+tested_tree() { # <push run url> <the skipped jobs, a JSON array>
+  local parents head tree runs candidates run id jobs verdict reasons=() refused remedy
+  refused="CI did not pass for $build: $GATE_JOB skipped $(jq -r 'join(", ")' <<<"$2")"
+  remedy="Nothing was built. \"Re-run all jobs\" on the run: $GATE_JOB decides again and, with no"
+  remedy+=" evidence, runs every job. A rollback whose pull request run GitHub no longer lists:"
+  remedy+=" --skip-ci, journaled. Run: $1"
+  read -r -a parents <<<"$(git -C "$SRC" rev-list --parents -n 1 "$sha")"
+  ((${#parents[@]} == 3)) ||
+    die "$refused, and $build is not a merge, so no pull request's run tested its tree. $remedy"
+  head="${parents[2]}"
+  # errexit is off in a command substitution: an empty tree would match a step
+  # named "tested tree " (CR 4566).
+  tree="$(git -C "$SRC" rev-parse "$sha^{tree}")" && [[ "$tree" =~ ^[0-9a-f]{40,64}$ ]] ||
+    die "git could not read $build's tree; nothing was built. Pass --skip-ci, saying why. Run: $1"
+  runs="$(github "actions/workflows/$CI_WORKFLOW/runs?head_sha=$head&event=pull_request&per_page=100")" ||
+    exit 1
+  candidates="$(jq -c --arg head "$head" --arg repo "$GITHUB_REPO" --argjson max "$TREE_CANDIDATES" '
+    [.workflow_runs[]
+      | select(.event == "pull_request" and .head_sha == $head
+          and ((.head_repository.full_name // "") | ascii_downcase) == ($repo | ascii_downcase)
+          and .status == "completed" and .conclusion == "success")]
+    | sort_by(.created_at) | reverse | .[:$max] | .[]' <<<"$runs")" ||
+    die "GitHub's answer about the pull request runs on ${head:0:12} is not the JSON expected;" \
+      "nothing was built. Deploy again later, or pass --skip-ci."
+  [[ -n "$candidates" ]] ||
+    die "$refused, and no passing pull_request run of $CI_WORKFLOW from $GITHUB_REPO is on" \
+      "${head:0:12}, the head $build merged. $remedy"
+  while read -r run; do
+    id="$(jq -r .id <<<"$run")"
+    jobs="$(github "actions/runs/$id/jobs?per_page=100")" || exit 1
+    one_page "$jobs" "run $id" "$1" || exit 1
+    verdict="$(jq -r --arg gate "$GATE_JOB" --argjson skipped "$2" --arg tree "$tree" \
+      "$TREE_VERDICT" <<<"$jobs")" ||
+      die "GitHub's answer about run $id's jobs is not the JSON expected; nothing was built." \
+        "Deploy again later, or pass --skip-ci."
+    if [[ "$verdict" == ok ]]; then
+      printf '%s (tree %s)\n' "$(jq -r .html_url <<<"$run")" "${tree:0:12}"
+      return
+    fi
+    reasons+=("run $id: $verdict")
+  done <<<"$candidates"
+  die "$refused, and no passing pull_request run tested its tree ${tree:0:12} ($(
+    IFS=';'
+    echo "${reasons[*]}"
+  )). $remedy"
+}
+
 # Success only, from the run itself, every job it lists, and at least CI_JOBS.
-# A skipped job leaves the run "success", so the jobs are read too. CI_JOBS is
-# only the floor: it comes from this checkout, which may be older than ci.yml,
-# and a job it does not name still counts (CR 6).
+# A skipped job leaves the run "success", so the jobs are read too; the one
+# skip that passes is merge-check's, on the tested tree. CI_JOBS is only the
+# floor: it comes from this checkout, which may be older than the workflow. It
+# goes to jq as a JSON array: a job name may have spaces.
 ci_gate() {
-  local run url conclusion jobs problems
+  local run url conclusion jobs problems missing required skipped evidence remedy="fix it on main"
   run="$(finished_run)" || exit 1
   url="$(jq -r .html_url <<<"$run")"
   conclusion="$(jq -r '.conclusion // "nothing"' <<<"$run")"
   jobs="$(github "actions/runs/$(jq -r .id <<<"$run")/jobs?per_page=100")" || exit 1
-  problems="$(jq -r --arg required "${CI_JOBS[*]}" '[
-      (.jobs[] | select(.conclusion != "success") | "\(.name) (\(.conclusion // .status))"),
-      (($required | split(" "))[] as $name | select(any(.jobs[]; .name == $name) | not)
-        | "\($name) (not in the run)")
-    ] | join(", ")' <<<"$jobs")" ||
-    die "GitHub's answer about $build's CI jobs is not the JSON expected; nothing was built"
+  required="$(jq -cn '$ARGS.positional' --args "${CI_JOBS[@]}")"
+  # The jobs merge-check skipped, when every merge-check job passed and every
+  # other job skipped; partly, when some skipped beside some that ran.
+  if ! skipped="$(jq -r --arg gate "$GATE_JOB" '[.jobs[] | select(.name != $gate)] as $rest
+    | [$rest[] | select(.conclusion == "skipped") | .name] as $skips
+    | [.jobs[] | select(.name == $gate)] as $gates
+    | if ($gates | length) > 0 and all($gates[]; .conclusion == "success") and ($skips | length) > 0
+      then (if ($skips | length) == ($rest | length) then "all \($skips | tojson)" else "partly" end)
+      else "none" end' <<<"$jobs")" ||
+    ! missing="$(jq -r --argjson required "$required" '[$required[] as $name
+      | select(any(.jobs[]; .name == $name) | not) | "\($name) (not in the run)"]
+      | join(", ")' <<<"$jobs")" ||
+    ! problems="$(jq -r '[.jobs[] | select(.conclusion != "success")
+      | "\(.name) (\(.conclusion // .status))"] | join(", ")' <<<"$jobs")"; then
+    die "GitHub's answer about $build's CI jobs is not the JSON expected; nothing was built." \
+      "Deploy again later, or pass --skip-ci."
+  fi
+  if [[ "$conclusion" == success && "$skipped" == all* && -z "$missing" ]]; then
+    one_page "$jobs" "the push run" "$url" || exit 1
+    evidence="$(tested_tree "$url" "${skipped#all }")" || exit 1
+    say "CI passed for $build (GitHub $(asked_as)): $GATE_JOB skipped $(jq -r 'join(", ")' <<<"${skipped#all }"), tested by" \
+      "$evidence. Run: $url"
+    return
+  fi
+  problems="$problems${missing:+${problems:+, }$missing}"
+  [[ "$skipped" != partly ]] ||
+    problems+="; $GATE_JOB skipped some jobs and others ran: partly skipped, never a pass"
   [[ "$conclusion" == success ]] || problems="run concluded $conclusion${problems:+; $problems}"
-  # Cancelled is not a verdict, and has nothing to fix (CR 12). Since #206 each
-  # commit on main has its own concurrency group, so a newer push no longer
-  # cancels a pending run; one cancelled by hand, or that timed out waiting for
-  # a runner (#23's PR), ends cancelled.
-  local remedy="fix it on main"
-  [[ "$conclusion" == cancelled ]] && remedy="re-run it from its page (a re-run counts), or deploy a newer commit"
+  # Cancelled is not a verdict, and has nothing to fix.
+  [[ "$conclusion" != cancelled ]] || remedy="re-run it from its page (a re-run counts), or deploy a newer commit"
   [[ -z "$problems" ]] || die "CI did not pass for $build: $problems. Nothing was built; $remedy. Run: $url"
-  note "CI passed for $build: $url"
-  logger -t processor-deploy "CI passed for $build: $url" || true
+  say "CI passed for $build (GitHub $(asked_as)): $url"
 }
 
 if ((skip_ci)); then
-  note "not asking CI about $build (--skip-ci)"
-  logger -t processor-deploy "CI not checked for $build (--skip-ci)" || true
+  say "CI not checked for $build (--skip-ci)"
+elif [[ "$CI" == none ]]; then
+  note "CI=none in $HOOKS: this repo's gate is local, so CI is not asked about $build"
 else
   ci_gate
 fi
+# Before anything else runs, and not left to the exit trap: a deploy that can't
+# put units back keeps $work.
+[[ -z "$token_file" ]] || rm -f "$token_file" || die "cannot remove $token_file; nothing was built"
+token_file=""
 
-# --- the release -----------------------------------------------------------
+# --- the release -------------------------------------------------------------
 
-make_writable() { chmod -R u+w "$1"; }
+# What the release's venv imports and says it is, run from the release as the
+# deploy user. -I: no PYTHONPATH, user site or cwd on sys.path, so the
+# project comes through the release's own install. -B: bytecode is the
+# build's to write, never a probe's.
+probe_code="$(
+  if ((${#IMPORT_MODULES[@]})); then
+    printf 'import %s; ' "$(
+      IFS=,
+      echo "${IMPORT_MODULES[*]}"
+    )"
+  fi
+  if [[ -n "$REVISION_PROBE" ]]; then
+    printf '%s' "$REVISION_PROBE"
+  else
+    printf '%s' 'import pathlib; p = pathlib.Path("REVISION"); print(p.read_text().strip() if p.exists() else "dev")'
+  fi
+)"
+reports() {
+  (cd "$release" && .venv/bin/python -I -B -c "$probe_code" 2>"$work/probe.err")
+}
+probe_error() { tr '\n' ' ' <"$work/probe.err" 2>/dev/null | sed 's/ *$//'; }
 
-# A lock from before #121 resolves co-core from ./.wheelhouse, which this script no
-# longer builds or checks (#87's table went with it). Said, so journaled: before
-# the switch a plain die is stderr only (#93).
+# A lock that resolves from ./.wheelhouse: find-links locks by filename with no
+# hash, and this core syncs no wheelhouse. Journaled: before the switch a plain
+# die is stderr only.
 refuse_a_wheelhouse_lock() {
+  [[ -f "$release/uv.lock" ]] || return 0
   grep -Eq '^source = \{ registry = "(\./)?\.wheelhouse" \}$' "$release/uv.lock" || return 0
-  say "refused $build: its uv.lock resolves co-core from ./.wheelhouse (before #121), which this deploy.sh does not build; nothing switched"
-  die "Roll back to a kept release, or build this one with its own commit's scripts/deploy.sh (docs/DEPLOYMENT.md § Rollback)"
+  journal "refused $build: its uv.lock resolves from ./.wheelhouse, which this core does not build; nothing switched"
+  die "$build's uv.lock resolves from ./.wheelhouse, which this core does not build. Move the repo" \
+    "to the co-pypi index first, or roll back to a kept release; nothing switched"
 }
 
+# Each step says why it stopped. The release, left without REVISION, is
+# rebuilt next time.
 build_release() {
+  local home out dir artifact treeish="$sha"
+  [[ "$SERVICE_DIR" == . ]] || treeish="$sha:${SERVICE_DIR%/}"
   if [[ -e "$release" ]]; then
-    make_writable "$release"
-    rm -rf "$release"
+    sudo -n rm -rf "$release" || die "cannot remove the unfinished releases/$build; nothing switched"
   fi
   note "building $build"
-  # The parent explicitly, repaired if an earlier deploy left it 700: `mkdir -p`
-  # takes the operator's umask (700 under 077), and the service user could then
-  # reach no release at all (CR 14).
-  install -d -m 755 "$ROOT/releases"
-  mkdir -p "$release"
-  # Each says why it stopped: under set -e alone the deploy would exit silently. The
-  # release, left without REVISION, is rebuilt next time (CR 13).
-  git -C "$SRC" archive "$sha" | tar -x -C "$release" ||
-    die "git archive failed for $build; nothing switched"
+  [[ -d "$ROOT/releases" ]] || sudo -n install -d -o root -g root -m 755 "$ROOT/releases" ||
+    die "cannot make $ROOT/releases; nothing switched"
+  # Built where it will run, by the deploy user: a uv venv embeds its absolute path.
+  sudo -n install -d -m 755 -o "$(id -un)" -g "$(id -gn)" "$release" ||
+    die "cannot make releases/$build for $(id -un) to build in; nothing switched"
+  # A subtree's own root is the release's root: everything after this reads
+  # from the release, so SERVICE_DIR appears here alone (provisioner).
+  git -C "$SRC" archive "$treeish" | tar -x -C "$release" ||
+    die "git archive failed for $build${SERVICE_DIR:+ ($SERVICE_DIR)}; nothing switched"
   refuse_a_wheelhouse_lock
-  # Built where it will run: a uv venv embeds its absolute path in its scripts.
-  # Non-editable: sys.path, and so the child's Landlock allowlist, then holds the
-  # stdlib and site-packages alone (#2). Copied, never hardlinked from ~/.cache/uv:
-  # a hardlink is the same inode as the cache's and every dev venv's, so the chmod
-  # below would reach them, and an edit to any of them would reach production
-  # (CR 11). Through the checkout's wrapper (#121): it mints the co-pypi reader's
-  # token for this uv alone, and --locked holds every file uv installs to the
-  # lock's sha256, the check #87's table made before.
-  (cd "$release" && UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never bash "$CO_PYPI" uv sync --locked \
-    --no-dev --no-editable --compile-bytecode --python "$PYTHON" --quiet) ||
+  # Copied, never hardlinked from the uv cache: a hardlink is the cache's inode
+  # and every dev venv's, so the chown below would reach them (status#14). The
+  # venv is the release's own .venv, whatever the caller's shell names. Through
+  # UV_WRAPPER when the repo names one: it hands a private index's credential to
+  # this uv alone, and --locked holds every file to the lock's sha256.
+  (cd "$release" && env -u UV_PROJECT_ENVIRONMENT -u VIRTUAL_ENV UV_PYTHON_DOWNLOADS=never \
+    "${wrap[@]}" uv sync --locked --no-dev --compile-bytecode --link-mode copy --python "$PYTHON" --quiet) ||
     die "uv sync failed for $build; nothing switched"
-  local home
-  home="$(sed -n 's/^home *= *//p' "$release/.venv/pyvenv.cfg")"
+  # A sandbox that hides /home (ProtectHome=) cannot start a uv-managed Python.
+  home="$(sed -n 's/^home *= *//p' "$release/.venv/pyvenv.cfg" 2>/dev/null)" || home=""
   [[ -n "$home" && "$home" != /home/* ]] ||
-    die "$build's venv runs ${home:-an unknown interpreter}, which the service user cannot; nothing switched"
-  # REVISION last: a release without one is an interrupted build.
-  echo "$build" >"$release/REVISION"
-  chmod -R a-w,go+rX "$release"
+    die "$build's venv runs ${home:-an unknown interpreter}, not one outside /home; nothing switched"
+  # --compile-bytecode reaches site-packages alone; the project's own sources are compiled here.
+  for dir in "${SOURCE_DIRS[@]}"; do
+    [[ -d "$release/$dir" ]] || continue
+    (cd "$release" && .venv/bin/python -m compileall -q "$dir" >/dev/null) ||
+      die "compileall failed for $build's $dir; nothing switched"
+  done
+  cd "$release"
+  hook build_extra
+  cd "$SRC"
+  ((HOOK_RC == 0)) || die "build_extra failed for $build (exit $HOOK_RC); nothing switched"
+  for artifact in "${REQUIRED_ARTIFACTS[@]}"; do
+    [[ -e "$release/$artifact" ]] ||
+      die "$build has no $artifact, which REQUIRED_ARTIFACTS says a release must; nothing switched"
+  done
+  reports >/dev/null || die "$build's venv does not import ($(probe_error)); nothing switched"
+  # Readable by every user under any umask, writable by none: the service user
+  # is "other" to the tree.
+  chmod -R a-w,a+rX "$release" || die "cannot make $build read-only; nothing switched"
+  sudo -n chown -R root:root "$release" || die "cannot hand $build to root; nothing switched"
+  # REVISION last, by root: a release without one is an interrupted build.
+  { echo "$build" | sudo -n tee "$release/REVISION" >/dev/null && sudo -n chmod 444 "$release/REVISION"; } ||
+    die "cannot write $build's REVISION; nothing switched"
+  # From the release, as the deploy user, after root wrote it: the path the
+  # app reads and the 444 read, in one line. A miss takes REVISION back off.
+  out="$(reports)" || out=""
+  if [[ "$out" != "$build" ]]; then
+    sudo -n rm -f "$release/REVISION" || :
+    die "$build reports ${out:-nothing} from the release, not $build ($(probe_error)); nothing switched"
+  fi
+  cd "$release"
+  hook post_build_check
+  cd "$SRC"
+  if ((HOOK_RC != 0)); then
+    sudo -n rm -f "$release/REVISION" || :
+    die "post_build_check failed for $build (exit $HOOK_RC); nothing switched"
+  fi
 }
 
-# The build a link names, by its last component: a link made by hand during a
-# recovery may be absolute.
-release_of() {
+# The build a target's link names, by its last component: a link made by hand
+# during a recovery may be absolute.
+release_of() { # <target>
   local link
-  link="$(readlink "$ROOT/live" 2>/dev/null)" || return 0
+  link="$(readlink "$ROOT/$1" 2>/dev/null)" || return 0
   basename "$link"
 }
+
+linked_anywhere() { [[ "$(release_of live)" == "$build" || "$(release_of dev)" == "$build" ]]; }
 
 # Why this release cannot be reused as it stands; nothing when it can.
 unusable() {
@@ -348,315 +764,765 @@ unusable() {
     echo "not built"
   elif [[ ! -f "$release/REVISION" ]]; then
     echo "an interrupted build"
-  elif [[ -w "$release" ]]; then
-    echo "writable, so never finished"
-  elif ! out="$("$release/.venv/bin/python" -c 'import processor.__main__, co_core, lxml' 2>&1)"; then
-    echo "a venv that no longer runs (${out:-no output})"
+  elif [[ "$(stat -c %u -- "$release")" != 0 ]]; then
+    echo "not root's"
+  elif ! out="$(reports)"; then
+    echo "a venv that no longer runs ($(probe_error))"
+  elif [[ "$out" != "$build" ]]; then
+    echo "a release that reports $out"
   fi
 }
 
-# A release live runs is never rebuilt in place: that pulls the code out from
-# under the service, and a failed sync leaves it with no release at all.
+# A release a link names is never rebuilt in place, whatever is wrong with it:
+# that pulls the code out from under its units. Unless it is gone altogether.
 why="$(unusable)"
 if [[ -z "$why" ]]; then
   note "reusing release $build"
 else
-  [[ "$why" == "not built" || "$(release_of)" != "$build" ]] ||
-    die "release $build is $why, and live runs it. Deploy another build first; this one is then rebuilt."
+  [[ "$why" == "not built" ]] || ! linked_anywhere ||
+    die "release $build is $why, and a target runs it. Deploy another build first; this one is then rebuilt."
   [[ "$why" == "not built" ]] || note "release $build is $why; rebuilding"
   build_release
 fi
-touch "$release" # prune by last deploy, not first build
+# Prune by last build or deploy, not first build.
+sudo -n touch "$release" || note "cannot touch $release; the prune may take it sooner"
 
-# The unit's user must exist before anything switches (PROVISIONING.md § Install).
-user="$(sed -n 's/^User=//p' "$release/deploy/$UNIT.service")"
-getent passwd "$user" >/dev/null ||
-  die "the unit runs as $user, who does not exist here; nothing switched (PROVISIONING.md § Install)"
-
-# --- switch, verify, or switch back ----------------------------------------
-
-# What the tree a link names reports as its build: its REVISION, else "dev",
-# the rule src/processor/build.py applies.
-served_build() {
-  local dir rev
-  dir="$(cd "$ROOT" && cd -P "$1" 2>/dev/null && pwd)" || {
-    echo dev
-    return 0
-  }
-  rev="$(cat "$dir/REVISION" 2>/dev/null)" || rev=""
-  echo "${rev:-dev}"
+is_unit_name() { # <name>: one of this project's units
+  case "$1" in
+    "$PROJECT".service | "$PROJECT".timer | "$PROJECT"-*.service | "$PROJECT"-*.timer | "$PROJECT"@*.service) return 0 ;;
+  esac
+  return 1
 }
 
-swap() { # <link> <target>: rename(2) over the old link, so there is never no link
-  ln -sfn "$2" "$1.new"
-  mv -Tf "$1.new" "$1"
+# Each unit file in UNITS_DIR that is not the project's by name: nothing below
+# touches one, so a retrofit's would go on running the checkout unsaid (#841).
+# One the hooks list as a host config is compared, so it is not named. Said
+# before the switch, and by --build-only.
+note_skipped_units() {
+  local path name entry skipped=()
+  for path in "$release/$UNITS_DIR"/*; do
+    name="$(basename "$path")"
+    [[ -f "$path" ]] || continue
+    case "$name" in
+      *.service | *.timer | *.socket | *.path | *.target | *.mount | *.automount | *.swap | *.slice) ;;
+      *) continue ;;
+    esac
+    ! is_unit_name "$name" || continue
+    for entry in "${HOST_CONFIGS[@]}" "${DERIVED_CONFIGS[@]}"; do
+      [[ "${entry%%=*}" != "$name" ]] || continue 2
+    done
+    skipped+=("$name")
+  done
+  ((${#skipped[@]})) || return 0
+  note "not $PROJECT's units by name, so never installed, restarted or verified: ${skipped[*]}." \
+    "Only services and timers named $PROJECT or $PROJECT-*, and $PROJECT@*.service, are. Rename one the" \
+    "deploy should handle; install any other by hand, and list it in HOST_CONFIGS."
 }
+note_skipped_units
 
-# --- units (#35; status#18) --------------------------------------------------
-#
-# Every deploy/*.service and deploy/*.timer in the release is installed: before
-# #35 only processor.service was, and a new unit would never have reached
-# $UNIT_DIR (status#18 had the same bug). tests/test_units.py accounts for each
-# file under deploy/.
+if ((build_only)); then
+  say "built $build (--build-only); live stays on $(readlink "$ROOT/live" 2>/dev/null || echo nothing)"
+  note "nothing switched, installed or pruned. It runs from $release; a deploy of $build reuses it"
+  exit 0
+fi
+
+# --- units -------------------------------------------------------------------
 
 units_of() { # the release's units, by name
-  local path
-  for path in "$release"/deploy/*.service "$release"/deploy/*.timer; do
-    [[ -f "$path" ]] && basename "$path"
+  local path name
+  for path in "$release/$UNITS_DIR"/*; do
+    name="$(basename "$path")"
+    [[ -f "$path" ]] && is_unit_name "$name" && echo "$name"
   done
   return 0
 }
 
-# Installs the release's units that differ from their installed copies, after
-# keeping each copy aside for restore_units. One daemon-reload, and a changed
-# timer is try-restarted so it re-arms on its new schedule. A new timer is
-# enabled later, by enable_new_timers, once the deploy verifies. Units the
-# release lacks stay as they are.
-# Called as `install_units || ...`, so set -e is off in here: every step that
-# can fail says so itself.
-install_units() {
-  local name unit changed=() added=() timers=()
-  { mkdir -p "$backup/units" && : >"$backup/units.added"; } ||
-    { note "cannot keep the installed units aside in $backup"; return 1; }
+workdir_of() { # <unit file>: its last WorkingDirectory=, without systemd's "-"
+  local wd
+  wd="$(sed -n 's/^WorkingDirectory= *//p' "$1" 2>/dev/null | tail -n 1)"
+  printf '%s\n' "${wd#-}"
+}
+
+# A unit's target is its WorkingDirectory=; a timer's is its service's; a unit
+# under no target (no WorkingDirectory= under the root) goes with live, or
+# with dev when the release has no live unit: a dev deploy never changes one
+# that production uses.
+target_of() { # <directory> <unit name>
+  local file="$1/$2" wd
+  [[ "$2" != *.timer ]] || file="$1/${2%.timer}.service"
+  wd="$(workdir_of "$file")"
+  case "$wd" in
+    "$ROOT"/live) echo live ;;
+    "$ROOT"/dev) echo dev ;;
+    *) echo none ;;
+  esac
+}
+
+targets=()
+for t in dev live; do
+  while read -r name; do
+    if [[ "$(target_of "$release/$UNITS_DIR" "$name")" == "$t" ]]; then
+      targets+=("$t")
+      break
+    fi
+  done < <(units_of)
+done
+((${#targets[@]})) || die "no unit in $build's $UNITS_DIR/ runs $ROOT/live or $ROOT/dev; nothing switched"
+# From the release's whole set, before --target narrows it.
+home_target="${targets[-1]}"
+if [[ -n "$only_target" ]]; then
+  [[ " ${targets[*]} " == *" $only_target "* ]] ||
+    die "no unit in $build's $UNITS_DIR/ runs $ROOT/$only_target; nothing switched"
+  targets=("$only_target")
+fi
+last_target="${targets[-1]}"
+
+units_for() { # <target>: the release's units that go with it
+  local name t
+  while read -r name; do
+    t="$(target_of "$release/$UNITS_DIR" "$name")"
+    [[ "$t" == "$1" || ("$t" == none && "$1" == "$home_target") ]] && echo "$name"
+  done < <(units_of)
+  return 0
+}
+
+enabled_when_verified() { # <unit>: one of ENABLE_NEW
+  local name
+  for name in "${ENABLE_NEW[@]}"; do [[ "$name" == "$1" ]] && return 0; done
+  return 1
+}
+
+# Whether a unit has anything to enable. Without an [Install] section `systemctl
+# enable --now` exits 0, enables nothing, and starts it once (#844).
+can_enable() { # <installed unit>
+  [[ "$1" != *@.* ]] && grep -Eq '^\[Install\]' "$UNIT_DIR/$1" 2>/dev/null
+}
+
+# Whether a service is its timer's to start: a sibling timer is installed, and
+# it is a oneshot or has nothing of its own to enable.
+run_by_timer() { # <installed service>
+  [[ "$1" == *.service && "$1" != *@.service && -f "$UNIT_DIR/${1%.service}.timer" ]] || return 1
+  [[ "$(unit_type "$1")" == oneshot ]] || ! can_enable "$1"
+}
+
+# Installs the target's units that differ from their installed copies, after
+# keeping each copy aside for restore_units. One daemon-reload, a changed timer
+# try-restarted so it re-arms, and each installed service checked as systemd
+# loaded it (observo CR 13). A new unit is installed, never enabled here:
+# enabling is ENABLE_NEW's, once verified. Units the release lacks stay.
+# Called as `install_units <t> || ...`, so set -e is off in here: every step
+# that can fail says so itself.
+install_units() { # <target>
+  local t="$1" name unit changed=() added=() timers=() loaded wd list
+  { mkdir -p "$work/$t/units" && : >"$work/$t/units.added"; } || {
+    note "cannot keep the installed units aside in $work/$t"
+    return 1
+  }
   while read -r name; do
     unit="$UNIT_DIR/$name"
-    cmp -s "$release/deploy/$name" "$unit" && continue
+    cmp -s "$release/$UNITS_DIR/$name" "$unit" && continue
     if [[ -e "$unit" ]]; then
-      cp "$unit" "$backup/units/$name" ||
-        { note "cannot keep $unit aside; not installing it"; return 1; }
+      cp "$unit" "$work/$t/units/$name" || {
+        note "cannot keep $unit aside; not installing it"
+        return 1
+      }
       changed+=("$name")
       [[ "$name" != *.timer ]] || timers+=("$name")
     else
-      echo "$name" >>"$backup/units.added"
+      echo "$name" >>"$work/$t/units.added"
       added+=("$name")
     fi
-    sudo install -m 644 "$release/deploy/$name" "$unit" ||
-      { note "installing $name in $UNIT_DIR failed"; return 1; }
-  done < <(units_of)
+    sudo -n install -m 644 "$release/$UNITS_DIR/$name" "$unit" || {
+      note "installing $name in $UNIT_DIR failed"
+      return 1
+    }
+  done < <(units_for "$t")
   ((${#changed[@]} + ${#added[@]})) || return 0
-  sudo systemctl daemon-reload || { note "systemctl daemon-reload failed"; return 1; }
-  # A timer only watches: one that will not re-arm is a note, never a reason to
-  # switch processor back (#35 trap 4).
-  for name in "${timers[@]}"; do
-    sudo systemctl try-restart "$name" || note "systemctl try-restart $name failed: systemctl status $name"
+  sudo -n systemctl daemon-reload || {
+    note "systemctl daemon-reload failed"
+    return 1
+  }
+  for name in "${changed[@]}" "${added[@]}"; do
+    [[ "$name" == *.service && "$name" != *@.service ]] || continue
+    loaded="$(systemctl show -p NeedDaemonReload --value "$name" 2>/dev/null)" || loaded=""
+    [[ "$loaded" != yes ]] || {
+      note "$name still needs a daemon-reload after one: systemctl status $name"
+      return 1
+    }
+    wd="$(workdir_of "$UNIT_DIR/$name")"
+    # systemd reports WorkingDirectory=-<path> (missing is fine) as !<path>.
+    loaded="$(systemctl show -p WorkingDirectory --value "$name" 2>/dev/null)" || loaded=""
+    [[ -z "$wd" || "${loaded#!}" == "$wd" ]] || {
+      note "$name is loaded with another WorkingDirectory= than its file's $wd: systemctl cat $name"
+      return 1
+    }
   done
-  local list="${changed[*]}"
+  # A timer that will not re-arm is a schedule that no longer runs: fail.
+  for name in "${timers[@]}"; do
+    sudo -n systemctl try-restart "$name" || {
+      note "systemctl try-restart $name failed: systemctl status $name"
+      return 1
+    }
+  done
+  list="${changed[*]}"
   for name in "${added[@]}"; do list+=" $name (new)"; done
-  note "units installed from $build: ${list# }"
-  logger -t processor-deploy "units from $build: ${list# }" || true
+  say "units installed from $build for $t: ${list# }"
+  for name in "${added[@]}"; do
+    if enabled_when_verified "$name" && ((!no_restart)); then
+      note "$name is new here: enabled once this deploy verifies"
+    elif enabled_when_verified "$name"; then
+      # Nor does the --verify after it, which adds no unit.
+      note "$name is new here, and --no-restart enables nothing: sudo systemctl enable --now $name"
+    elif run_by_timer "$name"; then
+      # Its timer is the unit to enable, and has its own line.
+      continue
+    elif ! can_enable "$name"; then
+      note "$name is new here, with nothing to enable: a unit, a hook or an operator starts it"
+    else
+      note "$name is new here and not enabled. If it should run: sudo systemctl enable --now $name"
+    fi
+  done
 }
 
-# Whether install_units replaced or added any unit.
-units_replaced() {
-  compgen -G "$backup/units/*" >/dev/null || [[ -s "$backup/units.added" ]]
+units_touched() { # <target>: the unit files install_units replaced or added, or tried to
+  local path
+  for path in "$work/$1/units"/*; do
+    [[ -f "$path" ]] && basename "$path"
+  done
+  [[ ! -f "$work/$1/units.added" ]] || cat "$work/$1/units.added"
 }
 
 # Switch back, for units: the copies install_units replaced go back, and what it
-# added is removed. A failure is a note: the rollback still proves the old build,
-# and says whether it answers.
-restore_units() {
+# added is removed. A failure is a note: the rollback still proves the old build.
+restore_units() { # <target>
   local path name timers=() any=0
-  for path in "$backup/units"/*; do
+  for path in "$work/$1/units"/*; do
     [[ -f "$path" ]] || continue
     name="$(basename "$path")"
-    sudo install -m 644 "$path" "$UNIT_DIR/$name" || note "restoring $name failed: $path"
+    sudo -n install -m 644 "$path" "$UNIT_DIR/$name" || note "restoring $name failed: $path"
     [[ "$name" != *.timer ]] || timers+=("$name")
     any=1
   done
-  # Missing when install_units could not even start; set -e is on here, and a
-  # failed redirect would end the rollback before it proves the old build (status CR 4).
-  if [[ -f "$backup/units.added" ]]; then
+  if [[ -f "$work/$1/units.added" ]]; then
     while read -r name; do
-      sudo rm -f "$UNIT_DIR/$name" || note "removing $UNIT_DIR/$name failed"
+      sudo -n rm -f "$UNIT_DIR/$name" || note "removing $UNIT_DIR/$name failed"
       any=1
-    done <"$backup/units.added"
+    done <"$work/$1/units.added"
   fi
   ((any)) || return 0
-  sudo systemctl daemon-reload || note "systemctl daemon-reload failed"
+  sudo -n systemctl daemon-reload || note "systemctl daemon-reload failed"
   for name in "${timers[@]}"; do
-    sudo systemctl try-restart "$name" || note "systemctl try-restart $name failed"
+    sudo -n systemctl try-restart "$name" || note "systemctl try-restart $name failed"
   done
-  logger -t processor-deploy "units restored" || true
+  journal "units restored for $1"
 }
 
-# A timer this deploy installed new is enabled once the deploy verifies, so a
-# deploy switched back never ran it. One installed before is never enabled
-# again: an operator's `systemctl disable --now` sticks (#35). Status installs
-# without enabling; here the drift timer is the decision #35 made. A failure is
-# a note: the timer watches the deploy, it never decides one.
-enable_new_timers() {
-  local name
-  [[ -f "$backup/units.added" ]] || return 0
-  while read -r name; do
-    [[ "$name" == *.timer ]] || continue
-    if sudo systemctl enable --now "$name"; then
-      # --now starts it, and a timer whose OnBootSec has passed fires at once:
-      # that first run is the one to read (CR 4).
-      note "$name enabled; its first run: journalctl -u ${name%.timer} -n 5"
-      logger -t processor-deploy "$name enabled" || true
-    else
-      note "systemctl enable --now $name failed; enable it by hand (docs/MONITORING.md § The drift check)"
+# --- switching ---------------------------------------------------------------
+
+# What a directory reports as its build: REVISION's contents, dev when there is
+# none, unknown when it is empty. A relative link resolves from the root.
+served_build() { # <dir or link target>
+  local dir rev
+  dir="$(cd "$ROOT" 2>/dev/null && cd -P "$1" 2>/dev/null && pwd)" || {
+    echo dev
+    return 0
+  }
+  [[ -e "$dir/REVISION" ]] || {
+    echo dev
+    return 0
+  }
+  rev="$(tr -d '[:space:]' <"$dir/REVISION" 2>/dev/null)" || rev=""
+  echo "${rev:-unknown}"
+}
+
+swap() { # <link> <target>: rename(2) over the old link, so there is never no link
+  sudo -n ln -sfn "$2" "$1.new" && sudo -n mv -Tf "$1.new" "$1"
+}
+
+# --- verification ------------------------------------------------------------
+#
+# The helpers below are the verify hook's vocabulary; each returns 0 when the
+# unit proved <want>, and 1, with a note, when it did not.
+
+unit_type() { # <installed service>: Type=, systemd's default when unset
+  local type
+  type="$(sed -n 's/^Type= *//p' "$UNIT_DIR/$1" 2>/dev/null | tail -n 1)"
+  echo "${type:-simple}"
+}
+
+# The build a service must report: what its installed unit's WorkingDirectory= holds.
+expected_of() { served_build "$(workdir_of "$UNIT_DIR/$1")"; }
+
+# The unit's main process is a new one, and runs from the release <want> names:
+# the core's own check for a restarted unit its hook has none for.
+verify_started_on() { # <service> <want>
+  local svc="$1" want="$2" deadline=$((SECONDS + VERIFY_SECONDS)) pid state cwd old
+  old="$(cat "$work/pid.$svc" 2>/dev/null)" || old=""
+  while :; do
+    pid="$(systemctl show -p MainPID --value "$svc" 2>/dev/null)" || pid=""
+    state="$(systemctl show -p ActiveState --value "$svc" 2>/dev/null)" || state=""
+    if [[ "$state" == active && -n "$pid" && "$pid" != 0 && "$pid" != "$old" ]]; then
+      # The service user's /proc is not the deploy user's to read.
+      cwd="$(sudo -n readlink "$PROC/$pid/cwd" 2>/dev/null)" || cwd=""
+      if [[ -n "$cwd" && "$(served_build "$cwd")" == "$want" ]]; then
+        say "$svc runs $want (pid $pid)"
+        return 0
+      fi
     fi
-  done <"$backup/units.added"
+    ((SECONDS < deadline)) || break
+    sleep "$POLL_SECONDS"
+  done
+  note "$svc did not come up on $want within ${VERIFY_SECONDS}s (state ${state:-unknown}, pid ${pid:-none}," \
+    "cwd ${cwd:-unread}): journalctl -u $svc -n 50"
+  return 1
 }
 
-# The new process's own start records: `starting` naming <build> under required
-# containment, then `consuming`. By MainPID, this boot, since the restart: an
-# older process that had the same PID never counts (CR 5). The PID that answered
-# is left in verified_pid, for the verdict line.
-verified_pid=""
-started_on() { # <build> <restart time, epoch seconds>
-  local want="$1" since="$2" pid records deadline=$((SECONDS + VERIFY_SECONDS))
-  while ((SECONDS < deadline)); do
-    pid="$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null)" || pid=0
-    if [[ -n "$pid" && "$pid" != 0 ]] &&
-      records="$(journalctl -b --since "@$since" "_SYSTEMD_UNIT=$UNIT.service" "_PID=$pid" \
-        -o cat --no-pager 2>/dev/null)" &&
-      [[ "$(jq -rR 'fromjson? | select(.message == "starting")
-          | "\(.build) \(.child_containment)"' <<<"$records" | tail -n 1)" == "$want required" ]] &&
-      jq -eR 'fromjson? | select(.message == "consuming")' <<<"$records" >/dev/null; then
-      verified_pid="$pid"
+# An HTTP endpoint answers 2xx, and <jq> holds of its JSON with $want bound:
+# default `.revision == $want`. Never a non-2xx body: a degraded /health that
+# still names the build fails (observo).
+verify_http_health() { # <url> <want> [<jq>]
+  local url="$1" want="$2" expr="${3:-.revision == \$want}" deadline=$((SECONDS + VERIFY_SECONDS)) body=""
+  while :; do
+    if body="$(curl -fsS --max-time 10 "$url" 2>/dev/null)" &&
+      jq -e --arg want "$want" "$expr" <<<"$body" >/dev/null 2>&1; then
+      say "$url answers on $want"
       return 0
     fi
-    sleep 1
+    ((SECONDS < deadline)) || break
+    sleep "$POLL_SECONDS"
   done
-  note "processor did not log starting on $want (child_containment required), then consuming," \
-    "within ${VERIFY_SECONDS}s: journalctl -u $UNIT -n 50"
+  note "$url did not answer $expr for $want within ${VERIFY_SECONDS}s; it said: ${body:-nothing}"
   return 1
 }
 
-# The smoke run, as the unit runs: its user, environment file, credentials (with
-# their SetCredential= fallbacks: without one, a missing key fails the transient unit
-# where the service itself starts; #39 CR 1) and sandboxing, read from the release's
-# own unit. systemd-run does not expand %d, so the credentials directory is spelled out.
-smoke() { # <build>
-  local dir="$ROOT/releases/$1" key value out props=()
-  while IFS='=' read -r key value; do
-    case "$key" in
-      User | Group | EnvironmentFile | LoadCredential | SetCredential | Environment | \
-        NoNewPrivileges | PrivateTmp | ProtectSystem | ProtectHome)
-        props+=(-p "$key=${value//%d//run/credentials/$SMOKE_UNIT.service}")
-        ;;
-    esac
-  done < <(grep -E '^[A-Za-z]+=' "$dir/deploy/$UNIT.service")
-  if out="$(sudo systemd-run --quiet --pipe --wait --collect --unit="$SMOKE_UNIT" \
-    "${props[@]}" -p "WorkingDirectory=$dir" \
-    "$dir/.venv/bin/python" scripts/smoke_scratch_bus.py 2>&1)" &&
-    [[ "$(jq -rR 'fromjson? | select(.result == "pass") | "\(.build) \(.child_containment)"' \
-      <<<"$out" | tail -n 1)" == "$1 required" ]]; then
-    return 0
-  fi
-  note "the smoke run failed on $1: ${out:-no output}"
-  return 1
-}
-
-restart_and_verify() { # <build>
-  local since
-  since="$(date +%s)"
-  # The deploy that fixes a crash loop is the one that finds the unit past its
-  # StartLimitBurst, and systemd refuses manual starts there too.
-  sudo systemctl reset-failed "$UNIT" || true
-  sudo systemctl restart "$UNIT" || {
-    note "systemctl restart $UNIT failed"
+# The next natural tick of a timer's service, never a forced one (broker's
+# two-tick rule): the invocation systemd lists at the first poll is the
+# baseline. The next one must exit 0 and, given <message>, log a JSON line with
+# that message whose .revision is <want>.
+verify_next_tick() { # <service> <want> [<message>]
+  local svc="$1" want="$2" message="${3:-}" deadline=$((SECONDS + TICK_SECONDS)) base="" first=1
+  local key value id state result status rev
+  while :; do
+    id="" state="" result="" status=""
+    while IFS='=' read -r key value; do
+      case "$key" in
+        InvocationID) id="$value" ;;
+        ActiveState) state="$value" ;;
+        Result) result="$value" ;;
+        ExecMainStatus) status="$value" ;;
+      esac
+    done < <(systemctl show -p InvocationID -p ActiveState -p Result -p ExecMainStatus "$svc" 2>/dev/null)
+    if ((first)); then
+      base="$id" first=0
+    elif [[ -n "$id" && "$id" != "$base" && "$state" != activating ]]; then
+      break
+    fi
+    ((SECONDS < deadline)) || {
+      note "no tick of $svc finished within ${TICK_SECONDS}s, and the deploy never forces one:" \
+        "systemctl list-timers ${svc%.service}.timer"
+      return 1
+    }
+    sleep "$POLL_SECONDS"
+  done
+  [[ "$result" == success && "$status" == 0 ]] || {
+    note "$svc's tick $id failed on $want (Result=$result, status $status): journalctl _SYSTEMD_INVOCATION_ID=$id"
     return 1
   }
-  started_on "$1" "$since" && smoke "$1"
+  if [[ -n "$message" ]]; then
+    rev=""
+    # journald can trail the unit's exit by a moment.
+    for _ in 1 2 3; do
+      rev="$(journalctl "_SYSTEMD_INVOCATION_ID=$id" -o cat --no-pager 2>/dev/null |
+        jq -rR --arg m "$message" 'fromjson? | select(.message == $m) | .revision' | tail -n 1)" || rev=""
+      [[ -z "$rev" ]] || break
+      sleep "$POLL_SECONDS"
+    done
+    [[ "$rev" == "$want" ]] || {
+      note "$svc's tick $id reported revision ${rev:-none}, not $want"
+      return 1
+    }
+  fi
+  say "$svc's tick $id on $want: exited 0"
 }
 
-# Processor's installed units that this release no longer has. A deploy never
-# removes one, so it keeps running: after a rollback past #35, the drift timer
-# runs a build with no `processor drift`, and co-processor-drift goes missing
-# (CR 7). A note, never a removal: retiring a unit is the operator's.
-note_units_not_in_release() {
-  local path name
-  for path in "$UNIT_DIR/$UNIT".service "$UNIT_DIR/$UNIT"-*.service "$UNIT_DIR/$UNIT"-*.timer; do
-    [[ -f "$path" ]] || continue
-    name="$(basename "$path")"
-    [[ -f "$release/deploy/$name" ]] && continue
-    say "$name is installed but not in $build's deploy/; it keeps running. If it should not:" \
-      "sudo systemctl disable --now $name (docs/DEPLOYMENT.md § Rollback)"
+# One forced run of a oneshot, after any run already going: starting a oneshot
+# mid-run joins that run, which began on the old release (status CR 2).
+# reset-failed, so a start limit a failing build reached cannot refuse the run
+# that proves the fix. Given <file> and <jq>, the run must leave a JSON file
+# that <jq> holds of, with $want bound.
+verify_forced_run() { # <service> <want> [<file> <jq>]
+  local svc="$1" want="$2" file="${3:-}" expr="${4:-}" deadline=$((SECONDS + RUN_WAIT_SECONDS))
+  sudo -n systemctl reset-failed "$svc" || true
+  while [[ "$(systemctl show -p ActiveState --value "$svc" 2>/dev/null)" == activating ]]; do
+    ((SECONDS < deadline)) || {
+      note "$svc has been running for ${RUN_WAIT_SECONDS}s"
+      return 1
+    }
+    sleep "$POLL_SECONDS"
   done
-  return 0
+  sudo -n systemctl start "$svc" || {
+    note "the $svc run failed on $want: journalctl -u ${svc%.service} -n 50"
+    return 1
+  }
+  if [[ -n "$file" ]]; then
+    jq -e --arg want "$want" "$expr" "$file" >/dev/null 2>&1 || {
+      note "the $svc run on $want left $file without $expr: $(head -c 300 "$file" 2>/dev/null)"
+      return 1
+    }
+  fi
+  say "the $svc run on $want: done"
 }
 
-compare_host_configs() {
-  local entry rel dest
-  for entry in "${HOST_CONFIGS[@]}"; do
-    rel="${entry%%=*}" dest="$ETC/${entry#*=}"
-    [[ -f "$release/deploy/$rel" ]] || continue
-    if [[ ! -e "$dest" ]]; then
-      say "host config deploy/$rel is not installed at $dest (where each is installed: docs/DEPLOYMENT.md § Deploy a change)"
-    elif ! cmp -s "$release/deploy/$rel" "$dest"; then
-      say "host config deploy/$rel differs from $dest; install it by hand (where: docs/DEPLOYMENT.md § Deploy a change)"
+# A timer that is not active gives no tick: refuse before the switch, from
+# pre_switch_check, rather than wait TICK_SECONDS for one and switch back.
+require_active_timer() { # <timer>
+  systemctl is-active --quiet "$1" && return 0
+  journal "refused $build: $1 is not active, so the tick this deploy is verified by never comes"
+  note "$1 is not active, so the tick this deploy is verified by never comes; nothing switched." \
+    "Enable it, then deploy again: sudo systemctl enable --now $1"
+  return 1
+}
+
+# The services this deploy changed for a target: each whose unit or timer it
+# installed, and, when the link moved, each that runs the target.
+changed_services() { # <target> <moved>
+  local name path
+  {
+    while read -r name; do
+      [[ -n "$name" && "$name" != *@.service ]] && echo "${name%.*}.service"
+    done < <(units_touched "$1")
+    if (($2)); then
+      for path in "$UNIT_DIR/$PROJECT".service "$UNIT_DIR/$PROJECT"-*.service; do
+        [[ -f "$path" && "$path" != *@.service ]] || continue
+        [[ "$(workdir_of "$path")" == "$ROOT/$1" ]] && basename "$path"
+      done
+    fi
+  } | sort -u
+}
+
+# Whether a changed service is meant to run now: a long-running one enabled or
+# active; a oneshot whose timer is active, or that has no timer. One that is
+# not is installed, named, and neither restarted nor verified (provisioner).
+meant_to_run() { # <service>
+  local timer="${1%.service}.timer"
+  if [[ "$(unit_type "$1")" == oneshot ]]; then
+    [[ ! -f "$UNIT_DIR/$timer" ]] || systemctl is-active --quiet "$timer"
+  else
+    systemctl is-enabled --quiet "$1" 2>/dev/null || systemctl is-active --quiet "$1"
+  fi
+}
+
+# Restarts each long-running service of the target that is meant to run, and
+# keeps its old main PID to tell the new process from it. The drain is the
+# unit's own TimeoutStopSec=. Sets RESTART_OK.
+RESTART_OK=1
+restart_target() { # <target> <moved>
+  local svc pid
+  RESTART_OK=1
+  while read -r svc; do
+    [[ -n "$svc" && -f "$UNIT_DIR/$svc" ]] || continue
+    [[ "$(unit_type "$svc")" != oneshot ]] || continue
+    meant_to_run "$svc" || continue
+    pid="$(systemctl show -p MainPID --value "$svc" 2>/dev/null)" || pid=""
+    echo "$pid" >"$work/pid.$svc" || note "cannot keep $svc's old pid; the new one is told apart by its release alone"
+    sudo -n systemctl reset-failed "$svc" || true
+    if ! sudo -n systemctl restart "$svc"; then
+      note "systemctl restart $svc failed: journalctl -u $svc -n 50"
+      RESTART_OK=0
+      return 0
+    fi
+    note "restarted $svc"
+  done < <(changed_services "$1" "$2")
+}
+
+# A changed service that is not meant to run: which unit would start it (its
+# timer, for a oneshot), and whose move that is.
+note_not_run() { # <target> <service>
+  local unit="$2" why="$2 is installed but not enabled: not verified."
+  if [[ "$(unit_type "$2")" == oneshot ]]; then
+    unit="${2%.service}.timer"
+    why="$2 is installed but its timer is not active: not verified."
+  fi
+  if ! enabled_when_verified "$unit"; then
+    note "$why Enabling it is a decision: sudo systemctl enable --now $unit"
+  elif grep -qxF -- "$unit" "$work/$1/units.added" 2>/dev/null; then
+    note "$why This deploy enables $unit once it verifies"
+  else
+    note "$why ENABLE_NEW enables only a unit the deploy adds, and $unit was here already:" \
+      "sudo systemctl enable --now $unit"
+  fi
+}
+
+# Each changed service against what its own unit runs. Sets VERIFY_OK.
+VERIFY_OK=1
+verify_target() { # <target> <moved>
+  local svc want any=0 restarted
+  VERIFY_OK=1
+  while read -r svc; do
+    [[ -n "$svc" && -f "$UNIT_DIR/$svc" ]] || continue
+    any=1
+    if ! meant_to_run "$svc"; then
+      note_not_run "$1" "$svc"
+      continue
+    fi
+    want="$(expected_of "$svc")"
+    restarted=0
+    [[ "$(unit_type "$svc")" == oneshot ]] || restarted=1
+    hook verify "$svc" "$want"
+    case "$HOOK_RC" in
+      0) ;;
+      2)
+        if ((restarted)); then
+          set +e
+          (verify_started_on "$svc" "$want")
+          HOOK_RC=$?
+          set -e
+          ((HOOK_RC == 0)) || {
+            VERIFY_OK=0
+            return 0
+          }
+        else
+          note "$svc changed but is not verified: the verify hook has no check for it"
+        fi
+        ;;
+      *)
+        note "$svc did not verify on $want (verify exited $HOOK_RC)"
+        VERIFY_OK=0
+        return 0
+        ;;
+    esac
+  done < <(changed_services "$1" "$2")
+  ((any)) || say "$1: nothing to verify: no unit changed, and none runs $ROOT/$1 from a link that moved"
+}
+
+# --- before the switch -------------------------------------------------------
+
+# A User= that does not exist fails every run of its unit. Not a DynamicUser=
+# one (any of systemd's true spellings), nor one with no User=.
+check_users() {
+  local name path user dynamic unmade=""
+  while read -r name; do
+    [[ "$name" == *.service ]] || continue
+    path="$release/$UNITS_DIR/$name"
+    dynamic="$(sed -n 's/^DynamicUser= *//p' "$path" | tail -n 1)"
+    [[ "${dynamic,,}" =~ ^(1|yes|y|true|t|on)$ ]] && continue
+    user="$(sed -n 's/^User= *//p' "$path" | tail -n 1)"
+    [[ -z "$user" ]] || getent passwd "$user" >/dev/null || unmade+=", $name (User=$user)"
+  done < <(units_of)
+  [[ -n "$unmade" ]] || return 0
+  journal "refused $build: no such user for ${unmade#, }"
+  die "no such user for ${unmade#, }: every run of its unit would fail, the verify's too;" \
+    "nothing switched. Make it first (DEPLOYMENT.md), then deploy again."
+}
+
+# --- after a verified deploy -------------------------------------------------
+
+# Each ENABLE_NEW unit this deploy added is enabled once the deploy verifies.
+# One installed before is never enabled again: an operator's disable sticks, and
+# note_not_run says whose move it is.
+# A failure is a note.
+enable_new_units() { # <target>
+  local name
+  [[ -f "$work/$1/units.added" ]] || return 0
+  while read -r name; do
+    enabled_when_verified "$name" || continue
+    if sudo -n systemctl enable --now "$name"; then
+      # Exit 0 without an [Install] section too, having only started it (#844).
+      if ! can_enable "$name"; then
+        say "$name started once, with nothing to enable. In ENABLE_NEW, name ${name%.service}.timer if a timer runs it"
+        continue
+      fi
+      say "$name enabled; its first run: journalctl -u ${name%.timer} -n 5"
+    else
+      note "systemctl enable --now $name failed; enable it by hand"
+    fi
+  done <"$work/$1/units.added"
+}
+
+# This project's installed units that the release no longer has. A deploy never
+# removes one; retiring a unit is the operator's.
+note_units_not_in_release() {
+  local path name said
+  for path in "$UNIT_DIR"/*; do
+    name="$(basename "$path")"
+    if [[ ! -f "$path" ]] || ! is_unit_name "$name"; then continue; fi
+    [[ -f "$release/$UNITS_DIR/$name" ]] && continue
+    said="$name is installed but not in $build's $UNITS_DIR/"
+    if [[ "$name" == *@.* ]]; then
+      note "$said. A template runs nothing by itself: once no unit names it, sudo rm $UNIT_DIR/$name"
+    elif run_by_timer "$name"; then
+      note "$said; ${name%.service}.timer runs it"
+    else
+      note "$said; it keeps running. If it should not: sudo systemctl disable --now $name"
     fi
   done
   return 0
 }
 
-link="$ROOT/live"
-previous_link="$(readlink "$link" 2>/dev/null || true)"
-previous="$(release_of)"
+# Host configs change rarely, and installing one is a reload or a restart: by
+# hand, in a window. A difference is a note, never an install, never a failure.
+compare_host_configs() { # <previous link of the last target>
+  local entry rel dest previous_dir=""
+  for entry in "${HOST_CONFIGS[@]}"; do
+    rel="${entry%%=*}" dest="$HOST${entry#*=}"
+    [[ -f "$release/$UNITS_DIR/$rel" ]] || continue
+    if [[ ! -e "$dest" ]]; then
+      note "host config $UNITS_DIR/$rel is not installed at $dest; install it by hand (DEPLOYMENT.md)"
+    elif ! cmp -s "$release/$UNITS_DIR/$rel" "$dest"; then
+      note "host config $UNITS_DIR/$rel differs from $dest; install it by hand (DEPLOYMENT.md)"
+    fi
+  done
+  [[ -z "$1" ]] || previous_dir="$(cd "$ROOT" 2>/dev/null && cd -P "$1" 2>/dev/null && pwd)" || previous_dir=""
+  # Installed derived (rendered, minted), so compared with the release the
+  # target ran before instead.
+  for rel in "${DERIVED_CONFIGS[@]}"; do
+    [[ -f "$release/$UNITS_DIR/$rel" ]] || continue
+    if [[ -z "$previous_dir" || ! -f "$previous_dir/$UNITS_DIR/$rel" ]]; then
+      note "$UNITS_DIR/$rel is installed derived, so this deploy compares it with nothing"
+    elif ! cmp -s "$previous_dir/$UNITS_DIR/$rel" "$release/$UNITS_DIR/$rel"; then
+      note "$UNITS_DIR/$rel changed since $(basename "$previous_dir"). A deploy never installs it: by hand (DEPLOYMENT.md)"
+    fi
+  done
+}
 
-stage="while switching"
-swap "$link" "releases/$build"
-stage="after the switch, installing units and verifying"
-logger -t processor-deploy "live -> $build (was ${previous_link:-nothing})" || true
-units_ok=1
-install_units || units_ok=0
+# --- deploy, target by target ------------------------------------------------
 
-if ((units_ok)) && restart_and_verify "$build"; then
-  # Before the verdict: a signal that takes its logger must not journal "unverified" (CR 1).
-  stage="after the verify"
-  say "live is on $build: pid $verified_pid logged starting (child_containment required)," \
-    "then consuming; the smoke run passed"
-  stage="after the verify, enabling new timers"
-  enable_new_timers
-  stage="after the verify"
-else
-  stage="while switching back"
-  if [[ -z "$previous" ]]; then
-    # A first deploy: nothing to switch back to. The unit it replaced goes back,
-    # and the service restarts on it: left alone, the process that failed the
-    # verify would keep running the new release, consuming, under a unit file
-    # that no longer describes it (CR 3). The install's other steps (the user,
-    # /etc/processor) are the operator's to undo: DEPLOYMENT.md § Rollback.
-    restore_units
-    sudo systemctl reset-failed "$UNIT" || true
-    sudo systemctl restart "$UNIT" || note "systemctl restart $UNIT failed on the restored unit"
-    logger -t processor-deploy "live failed on $build; no previous release; restarted on the unit it replaced" || true
-    dead "live failed on $build, and there is no previous release to return to;" \
-      "restarted on the unit it replaced. docs/DEPLOYMENT.md § Rollback"
+check_users
+
+declare -A previous_link previous
+for t in "${targets[@]}"; do
+  previous_link[$t]="$(readlink "$ROOT/$t" 2>/dev/null || true)"
+  previous[$t]="$(release_of "$t")"
+done
+
+for t in "${targets[@]}"; do
+  current="$t"
+  stage="before the switch"
+  hook pre_switch_check "$t"
+  if ((HOOK_RC != 0)); then
+    journal "refused $build for $t: pre_switch_check exited $HOOK_RC"
+    die "pre_switch_check refused $build for $t (exit $HOOK_RC); nothing switched for $t"
   fi
-  if [[ "$previous" == "$build" ]]; then
-    units_replaced ||
-      dead "live failed on $build, which it was already running; there is nothing to switch back to"
-    old="$build" back="put back the units it replaced, on $build"
+  hook migrate "$t"
+  if ((HOOK_RC != 0)); then
+    journal "refused $build for $t: migrate exited $HOOK_RC"
+    die "migrate failed for $t on $build (exit $HOOK_RC); nothing switched for $t"
+  fi
+
+  link="$ROOT/$t"
+  moved=1
+  # --verify: every unit of the target restarted and proved, as if the link
+  # moved; how a cutover proves what --no-restart switched.
+  [[ -n "${previous_link[$t]}" && "${previous[$t]}" == "$build" ]] && ((!force_verify)) && moved=0
+  stage="while switching"
+  swap "$link" "releases/$build" || die "cannot switch $t to $build (sudo ln, mv); nothing switched"
+  stage="after the switch, installing units and verifying"
+  journal "$t -> $build (was ${previous_link[$t]:-nothing})"
+  units_ok=1
+  keep_units="$t"
+  install_units "$t" || units_ok=0
+
+  if ((no_restart)); then
+    keep_units=""
+    if ((units_ok)); then
+      say "$t is on $build (--no-restart): nothing restarted or verified. Enable its units, then: scripts/deploy.sh --verify $build"
+      done_targets+=" $t (--no-restart, unverified)"
+      continue
+    fi
+    note "installing $t's units failed (--no-restart); switching back"
+    VERIFY_OK=0
   else
-    old="$(served_build "$previous_link")" back="switched back to $old"
-    swap "$link" "$previous_link"
+    VERIFY_OK=0
+    if ((units_ok)); then
+      restart_target "$t" "$moved"
+      if ((RESTART_OK)); then
+        verify_target "$t" "$moved"
+      fi
+    fi
   fi
-  restore_units
+
+  if ((VERIFY_OK)); then
+    keep_units=""
+    say "$t is on $build"
+    done_targets+=" $t (verified)"
+    continue
+  fi
+
+  stage="while switching back"
+  if [[ -z "${previous_link[$t]}" ]]; then
+    # A first deploy: there was no link, so restoring it exactly is removing it.
+    sudo -n rm -f "$link" || note "removing $link failed"
+    back="there was no previous release, so removed $t and put back the units it replaced"
+  elif [[ "${previous[$t]}" == "$build" ]]; then
+    # The link never moved, so the units are all that changed. None replaced
+    # is --verify proving the build already live: nothing to switch back to.
+    if [[ -z "$(units_touched "$t")" ]]; then
+      journal "$t failed --verify on $build, which it already ran; nothing to switch back to"
+      dead "$t failed on $build, which it was already running, and there is nothing to switch back to:" \
+        "it is NOT answering. Deploy the build it should run: scripts/deploy.sh <sha12>"
+    fi
+    back="put back the units it replaced, on $build"
+  else
+    back="switched $t back to $(served_build "${previous_link[$t]}")"
+    if ! swap "$link" "${previous_link[$t]}"; then
+      journal "$t failed on $build; switching it back to ${previous_link[$t]} failed"
+      dead "$t failed on $build, and switching it back to ${previous_link[$t]} failed (sudo ln, mv):" \
+        "$t still runs $build. sudo ln -sfn ${previous_link[$t]} $link.new && sudo mv -Tf $link.new $link"
+    fi
+  fi
+  restore_units "$t"
+  keep_units=""
+  if ((no_restart)); then
+    journal "$t failed on $build (--no-restart); $back"
+    die "$t failed on $build; $back. Nothing was restarted (--no-restart)"
+  fi
   stage="after switching back, verifying the old build"
-  if restart_and_verify "$old"; then
-    logger -t processor-deploy "live rolled back to $old after $build failed ($back)" || true
-    die "live failed on $build; $back, which is answering"
+  # Always proved, a first deploy too: the restored units may run the checkout
+  # and answer (a retrofit's cutover), and one still on the removed link fails
+  # to start, so "not answering" is found, never assumed.
+  VERIFY_OK=0
+  restart_target "$t" 1
+  if ((RESTART_OK)); then
+    verify_target "$t" 1
   fi
-  logger -t processor-deploy "live failed on $build; $back, which is NOT answering" || true
-  dead "live failed on $build; $back, which is NOT answering: journalctl -u $UNIT -n 50"
+  if ((VERIFY_OK)); then
+    journal "$t rolled back after $build failed: $back"
+    die "$t failed on $build; $back, which is answering"
+  fi
+  journal "$t failed on $build; $back, which is NOT answering"
+  dead "$t failed on $build; $back, which is NOT answering: journalctl -t $TAG -n 20"
+done
+
+stage="while pruning"
+if ((!no_restart)); then
+  for t in "${targets[@]}"; do
+    enable_new_units "$t"
+    hook post_verify "$t"
+    ((HOOK_RC == 0)) || note "post_verify for $t exited $HOOK_RC; $t stays on $build (a note, never a rollback)"
+  done
 fi
 note_units_not_in_release
-compare_host_configs
+compare_host_configs "${previous_link[$last_target]}"
 
-# --- prune -----------------------------------------------------------------
-
-live_build="$(release_of)"
-# shellcheck disable=SC2012 # names are 12 hex characters
-ls -1t "$ROOT/releases" | tail -n +$((KEEP + 1)) | while read -r old; do
-  [[ "$old" == "$live_build" ]] && continue
+# --- prune -------------------------------------------------------------------
+#
+# KEEP releases besides the ones the links name: they are left out of the count,
+# never only out of the deletion. Newest first by last build or deploy. The
+# release each target replaced is kept anyway: it is what a rollback deploys.
+spare=" $(release_of live) $(release_of dev) "
+for t in "${targets[@]}"; do spare+=" ${previous[$t]} "; done
+count=0
+# Release names are 12 hex characters, so ls's listing parses safely.
+# shellcheck disable=SC2012
+mapfile -t releases < <(ls -1t "$ROOT/releases")
+for old in "${releases[@]}"; do
+  [[ -n "$old" ]] || continue
+  [[ "$spare" != *" $old "* ]] || continue
+  count=$((count + 1))
+  ((count > KEEP)) || continue
   note "pruning release $old"
   # REVISION first: a prune cut short leaves an interrupted build, never a
-  # "complete" one with half its files. A failed prune is a note.
-  { make_writable "$ROOT/releases/$old" && rm -f "$ROOT/releases/$old/REVISION" &&
-    rm -rf "${ROOT:?}/releases/$old"; } ||
-    note "prune failed for $old; remove it by hand (chmod -R u+w first)"
+  # "complete" one with half its files. Verified by now: a failed prune is a note.
+  { sudo -n rm -f "$ROOT/releases/$old/REVISION" && sudo -n rm -rf "${ROOT:?}/releases/$old"; } ||
+    note "prune failed for $old; remove it by hand: sudo rm -rf $ROOT/releases/$old"
 done

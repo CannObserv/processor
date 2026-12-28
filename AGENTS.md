@@ -37,7 +37,7 @@ Python 3.12, uv, hatchling src layout, pytest, ruff.
 | Scratch bus | `valkey-server` on `localhost:6379`: smoke runs only; a test session here starts its own (#252) |
 | Input | `gs://co-gcs-blobs`, `gs://co-gcs-replicator` (Replicator's), the output; read-only |
 | Output | `gs://co-gcs-processor/blobs/<sha256>.bin`, write-if-absent, **never deleted** |
-| Service | systemd unit `processor` ([deploy/processor.service](deploy/processor.service)), as user `processor` (no sudo, not in `docker`, no home), from `/srv/processor/live` → `releases/<build>`, a read-only release `scripts/deploy.sh` builds from a commit on `origin/main` (#2). **Never from a checkout**. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
+| Service | systemd unit `processor` ([deploy/processor.service](deploy/processor.service)), as user `processor` (no sudo, not in `docker`, no home), from `/srv/processor/live` → `releases/<build>`, a read-only release of `origin/main` (#2), **never a checkout**. `scripts/deploy.sh` is the shared core: never edit it, only `deploy_hooks.sh` (#273). [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 | CI | [.github/workflows/ci.yml](.github/workflows/ci.yml): lint (ruff, shellcheck), then the full suite (an attested PR: integration only, #147) against `valkey:7.2.14`, the broker's, by `scripts/ci_service.sh`, never Docker Hub (#261). Pins, keyless WIF to `co-pypi-reader`, Dependabot (`github-actions` only): [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#ci-pins-and-dependabot); shell lint: [§ Shell lint](docs/DEPENDENCIES.md#shell-lint) |
 | Lock audit | [.github/workflows/audit.yml](.github/workflows/audit.yml), report-only, outside the deploy gate: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md#the-lock-audit) |
 | Status | Check-ins: drift (`processor-drift.timer`, hourly), liveness (`processor run`, 5 min), disk headroom ([deploy/disk-gc/disk-gc.conf](deploy/disk-gc/disk-gc.conf)): [docs/MONITORING.md](docs/MONITORING.md) |
@@ -80,14 +80,14 @@ uv run pytest                            # tests
 uv run pytest -m integration             # bus tests
 uv run ruff check . && uv run ruff format --check .
 bash scripts/shellcheck.sh               # our shell scripts, as CI's lint step
-scripts/deploy.sh [<build>]              # ship: CI green, then build a release from origin/main, switch, verify (as exedev)
+scripts/deploy.sh [<build>]              # ship: CI green, build, switch, verify (as exedev)
 ```
 
 ## Conventions
 
 **Commit messages:** `#<number> <type>: <description>` (or `<type>: <description>` without an issue). Types: feat, fix, refactor, docs, test, chore. **Ship** with `shipping-work`: `merge_mode` `pr`, `pr_merge` `on-green`, and its deploy is `scripts/deploy.sh` (`deploy_command`). What runs is `/srv/processor/live/REVISION`.
 
-**Workflow:** every change is issue → branch → PR; never commit to `main` directly. Branch in a worktree (`using-git-worktrees`), not by switching this checkout: `scripts/deploy.sh` and the skills hook both run from it. Provisioning a worktree (venv, submodules): [docs/SKILLS.md](docs/SKILLS.md#worktrees). A ship merges on green CI and pulls here; else `gh pr merge <n> --merge`, `git pull --ff-only` ([docs/SKILLS.md](docs/SKILLS.md#merging-under-pr)); deploy only if the merge touched `src/`, `deploy/`, `scripts/deploy.sh`, `pyproject.toml` or `uv.lock` (the drift check alerts 8 h after such a merge).
+**Workflow:** every change is issue → branch → PR; never commit to `main` directly. Branch in a worktree (`using-git-worktrees`), not by switching this checkout: deploys and the skills hook run from it. Provisioning a worktree (venv, submodules): [docs/SKILLS.md](docs/SKILLS.md#worktrees). A ship merges on green CI and pulls here; else `gh pr merge <n> --merge`, `git pull --ff-only` ([docs/SKILLS.md](docs/SKILLS.md#merging-under-pr)); deploy only if the merge touched `src/`, `deploy/`, `scripts/deploy.sh`, `scripts/deploy_hooks.sh`, `pyproject.toml` or `uv.lock` (the drift check alerts 8 h after such a merge).
 
 **Logging:** structured JSON, one record per line, cohort four-key floor: `timestamp` (ISO 8601 UTC), `level`, `logger`, `message`. Every command outcome logs `command_id`, `info_source_id`, reason, timings and the command's digests (fields: spec §4).
 

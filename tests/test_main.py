@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -253,8 +254,8 @@ def test_a_store_preflight_failure_exits_1_inside_the_units_restart_budget(
 ) -> None:
     # NETWORK.md "At boot" (#8, #15): a start whose preflight still fails after the
     # storage client's own retries exits 1, and systemd restarts it. That needs a
-    # non-zero exit, Restart=on-failure, and retries that stay under systemd's default
-    # start limit (5 starts in 10 s), or the unit gives up for good.
+    # non-zero exit, Restart=on-failure, and a backoff that stays under the unit's own
+    # start limit (#273), or a GCS outage stops Processor for good.
     class Unresolved:
         def preflight(self) -> None:
             raise socket.gaierror(-3, "Temporary failure in name resolution")
@@ -271,8 +272,16 @@ def test_a_store_preflight_failure_exits_1_inside_the_units_restart_budget(
         if "=" in ln and not ln.lstrip().startswith("#")
     )
     assert unit["Restart"] == "on-failure"
-    assert not {"StartLimitBurst", "StartLimitIntervalSec"} & unit.keys()
-    assert float(unit["RestartSec"]) * 5 > 10
+    # In [Unit]: systemd ignores the limit anywhere else (tests/deploy/test_deploy_units.py).
+    window, burst = int(unit["StartLimitIntervalSec"]), int(unit["StartLimitBurst"])
+    first, steps = int(unit["RestartSec"]), int(unit["RestartSteps"])
+    longest = int(unit["RestartMaxDelaySec"])
+    # systemd.service(5): from RestartSec to RestartMaxDelaySec, geometric, in RestartSteps.
+    delays = [first * (longest / first) ** (n / steps) for n in range(steps)] + [longest] * burst
+    starts = [0.0, *itertools.accumulate(delays)]
+    most = max(sum(t <= s < t + window for s in starts) for t in starts)
+    assert most < burst, f"{most} starts in {window} s: systemd would stop retrying"
+    assert longest <= 60, "the owner's bound on a late recovery (#273)"
 
 
 def test_patching_is_no_command(capsys) -> None:

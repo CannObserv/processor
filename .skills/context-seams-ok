@@ -49,7 +49,6 @@ docs/SKILLS.md :: - **Superpowers' `using-git-worktrees` and `writing-plans` are
 docs/SKILLS.md :: None since #62. `brainstorming` was one, synced from v6.4.2 to move the design doc to `docs/specs/`, until v7 deferred t
 docs/SKILLS.md :: The post-merge pass runs as written. On a ship it follows the merge; after a hand merge, "ship it" starts it once `gh pr
 docs/SKILLS.md :: `curating-context` holds `AGENTS.md` to 6,000 tokens and each live doc under `docs/` (not `plans/`, `specs/`) to 10,000
-tests/test_deploy.py :: by its own commit's deploy.sh (docs/DEPLOYMENT.md § Rollback)."""
 tests/test_drift.py :: world.lag(hours=72, files=["docs/DEPLOYMENT.md", "tests/test_drift.py"])
 
 # A moved subsection, already named with the doc it moved to (or its own doc).
@@ -68,11 +67,6 @@ deploy/processor-drift.service :: # release and enables the timer the first time
 deploy/processor.service :: # the deploy installs this file from that release (docs/DEPLOYMENT.md).
 deploy/processor.service :: Documentation=https://github.com/CannObserv/processor/blob/main/docs/DEPLOYMENT.md
 pyproject.toml :: readme = "AGENTS.md"
-scripts/deploy.sh :: "restarted on the unit it replaced. docs/DEPLOYMENT.md § Rollback"
-scripts/deploy.sh :: "sudo systemctl disable --now $name (docs/DEPLOYMENT.md § Rollback)"
-scripts/deploy.sh :: # (#34, as status#11; docs/DEPLOYMENT.md § The CI gate).
-scripts/deploy.sh :: # (its spec's R1-R13; docs/DEPLOYMENT.md says where processor differs). The unit
-scripts/deploy.sh :: die "Roll back to a kept release, or build this one with its own commit's scripts/deploy.sh (docs/DEPLOYMENT.md § Rollba
 src/processor/drift.py :: #: AGENTS.md's rule for when a merge needs ``scripts/deploy.sh``, defined here
 
 # Moved verbatim from DEPLOYMENT.md; renaming it would break its anchor.
@@ -96,8 +90,3 @@ tests/test_patching_knob.py :: for heading in ("## Patching", "### Patching Node
 # Prose that happens to contain a moved heading ("removing it").
 .claude/hooks/skills-submodule-update.sh :: # Judging a marker dead and then removing it are two steps, and two sessions
 .claude/hooks/skills-submodule-update.sh :: # Taken, not removed (CR 1897): between judging it dead and removing it,
-
-# Fresh-eyes review: the host-config notes name § Deploy a change, which stayed
-# and links where each one installs.
-scripts/deploy.sh :: say "host config deploy/$rel is not installed at $dest (where each is installed: docs/DEPLOYMENT.md § Deploy a change)"
-scripts/deploy.sh :: say "host config deploy/$rel differs from $dest; install it by hand (where: docs/DEPLOYMENT.md § Deploy a change)"
