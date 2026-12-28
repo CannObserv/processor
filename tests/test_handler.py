@@ -12,6 +12,7 @@ from co_core.effects.bus import BusMessage, BusPublish
 from co_core.pure.adapters.bus.envelope import from_wire
 from co_core.pure.adapters.bus.streams import CONTENT_DERIVED, CONTENT_PROCESS
 from co_core.pure.align import (
+    ALIGN_ALGORITHM_VERSION,
     ALIGNMENT_MEDIA_TYPE,
     ANALYSIS_AUDIO_MEDIA_TYPE,
     AUDIO_ENVELOPE_MEDIA_TYPE,
@@ -777,6 +778,7 @@ async def test_an_extra_input_whose_bytes_hash_differently(h: Harness) -> None:
 
 
 async def test_a_spec_the_transform_refuses_is_a_terminal_extraction_error(h: Harness) -> None:
+    runs = f"this processor runs {ALIGN_ALGORITHM_VERSION}"
     for message, detail in (
         (
             h.features_message(source_spec={"algorithm_version": 2}),
@@ -785,12 +787,12 @@ async def test_a_spec_the_transform_refuses_is_a_terminal_extraction_error(h: Ha
         (h.align_message(source_spec=ALIGN_SPEC | {"window_ms": 1.5}), "not a valid AlignSpec"),
         (
             h.align_message(source_spec=ALIGN_SPEC | {"algorithm_version": 2}),
-            "asks AlignSpec algorithm_version 2; this processor runs 4",
+            f"asks AlignSpec algorithm_version 2; {runs}",
         ),
         # What Archiver sends until it adopts co-core 0.61.0 (#275, archiver#741).
         (
             h.align_message(source_spec=ALIGN_SPEC | {"algorithm_version": 3}),
-            "asks AlignSpec algorithm_version 3; this processor runs 4",
+            f"asks AlignSpec algorithm_version 3; {runs}",
         ),
     ):
         h.publisher.effects.clear()
