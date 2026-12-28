@@ -47,13 +47,19 @@ SPEC = GOLDENS["spec"]
 ON_HOST = socket.gethostname() == GOLDENS["host"]
 # co-core's own tolerance for its features golden (tests/co_core/pure/align/test_features.py).
 ENVELOPE_ATOL = 2e-4
-# The version 2 golden (co-core 0.59.0), verbatim: the fields and values of a document
-# stored before #239, which the bucket keeps forever as canonical JSON, not indented.
-# Never regenerated; the generator doesn't know it.
-V2_DOCUMENT = (FIXTURES / "alignment.v2.json").read_bytes()
-V2_SHA256 = "d45b50ec672875bc0a7515b5daa297dceddae9e06a43c555c5ab2cae6e12098f"
-# What version 3 added to each Segment (cannobserv#906), absent from older documents.
+# What each algorithm version added to a Segment, absent from older documents:
+# cannobserv#906 at version 3, cannobserv#938 at version 4.
 SINCE_V3 = {"start_reason", "end_reason", "start_located", "end_located"}
+SINCE_V4 = {"start_method", "end_method"}
+OPTIONAL = SINCE_V3 | SINCE_V4
+# The goldens of the versions before today's, verbatim: the fields and values of
+# documents stored under them, which the bucket keeps forever as canonical JSON, not
+# indented. Never regenerated; the generator doesn't know them. Each with its sha256
+# and the fields it lacks: version 2 is co-core 0.59.0's (#239), 3 is 0.60.1's (#275).
+STORED = {
+    2: ("d45b50ec672875bc0a7515b5daa297dceddae9e06a43c555c5ab2cae6e12098f", OPTIONAL),
+    3: ("e16094781a78587e163049ba02e0746287148b35738095c5d6d4b6a8114d5b6a", SINCE_V4),
+}
 
 
 def _golden(name: str) -> bytes:
@@ -112,7 +118,7 @@ def test_align_reproduces_the_golden() -> None:
     for ours, theirs in zip(document.segments, golden.segments, strict=True):
         assert ours.start_offset == pytest.approx(theirs.start_offset, abs=1e-3)
         assert ours.end_offset == pytest.approx(theirs.end_offset, abs=1e-3)
-        for name in SINCE_V3:
+        for name in OPTIONAL:
             assert getattr(ours, name) == getattr(theirs, name), name
 
 
@@ -285,8 +291,8 @@ def _fields(model: type) -> set[str]:
 def test_co_cores_reading_model_mirrors_the_schema() -> None:
     # Processor owns the schema; co-core's model is its mirror (the charter's Specs
     # rule). Field for field, both ways, at every level. The schema's only optional
-    # fields are the four version 3 added, which stored documents lack, so co-core's
-    # model must default them.
+    # fields are those versions 3 and 4 added, which stored documents lack, so
+    # co-core's model must default them.
     from co_core.pure.align import Piece, SegmentAlignment, Step, TargetCoverage
 
     levels = [(AlignmentDocument, SCHEMA)] + [
@@ -296,23 +302,32 @@ def test_co_cores_reading_model_mirrors_the_schema() -> None:
     for model, schema in levels:
         assert _fields(model) == set(schema["properties"]), model
         optional = set(schema["properties"]) - set(schema["required"])
-        assert optional == (SINCE_V3 if model is SegmentAlignment else set()), model
-    defaults = {name: SegmentAlignment.model_fields[name].default for name in SINCE_V3}
-    assert defaults == dict.fromkeys(SINCE_V3)
+        assert optional == (OPTIONAL if model is SegmentAlignment else set()), model
+    defaults = {name: SegmentAlignment.model_fields[name].default for name in OPTIONAL}
+    assert defaults == dict.fromkeys(OPTIONAL)
 
 
-def test_a_version_2_document_still_validates_and_reads() -> None:
-    # Outputs are never deleted, so version 2's stay readable under the same schema.
-    assert _sha256(V2_DOCUMENT) == V2_SHA256
-    document = json.loads(V2_DOCUMENT)
-    assert document["algorithm_version"] == 2
-    assert all(not SINCE_V3 & segment.keys() for segment in document["segments"])
+def test_every_older_version_has_its_document() -> None:
+    # An algorithm version bump keeps the outgoing golden as alignment.v<n>.json, before
+    # it regenerates alignment.json. Version 1's was not kept (#233).
+    assert set(STORED) == set(range(2, ALIGN_ALGORITHM_VERSION))
+
+
+@pytest.mark.parametrize("version", STORED)
+def test_an_older_document_still_validates_and_reads(version: int) -> None:
+    # Outputs are never deleted, so stored ones stay readable under the same schema.
+    raw, (digest, absent) = _golden(f"alignment.v{version}.json"), STORED[version]
+    assert _sha256(raw) == digest
+    document = json.loads(raw)
+    assert document["algorithm_version"] == version
+    for segment in document["segments"]:
+        assert OPTIONAL - segment.keys() == absent
     _validate(document, SCHEMA)
-    read = AlignmentDocument.model_validate_json(V2_DOCUMENT)
+    read = AlignmentDocument.model_validate_json(raw)
     assert [s.start_offset for s in read.segments] == [
         s["start_offset"] for s in document["segments"]
     ]
-    assert all(getattr(s, name) is None for s in read.segments for name in SINCE_V3)
+    assert all(getattr(s, name) is None for s in read.segments for name in absent)
 
 
 def test_the_golden_document_validates() -> None:
@@ -333,78 +348,146 @@ def _aligned(series: np.ndarray, *spans: tuple[str, int, int]) -> dict:
     return json.loads(align(_golden("reference.envelope"), None, spec, target).output)
 
 
+def _noisy(series: np.ndarray, start: float, end: float) -> np.ndarray:
+    """``series`` with seeded noise from ``start`` to ``end`` (s): sound no slice matches."""
+    first, last = round(start * 100), round(end * 100)
+    noise = np.random.default_rng(0).random(last - first)
+    out = series.copy()
+    out[first:last] = noise * float(series.std()) + float(series.mean())
+    return out
+
+
 def _boundaries(document: dict) -> dict[str, tuple[str, str | None]]:
-    return {
-        f"{s['key']}.{side}": (s[f"{side}_status"], s[f"{side}_reason"])
-        for s in document["segments"]
-        for side in ("start", "end")
-    }
+    """Each boundary's status, and the method that gave its offset or why it has none.
+
+    Holds what version 4 promises of every boundary on the way: a method exactly when
+    it has an offset, a reason exactly when it doesn't, and no peak ratio on a fine
+    match, whose counts are slices (cannobserv#938).
+    """
+    boundaries = {}
+    for segment in document["segments"]:
+        for side in ("start", "end"):
+            of = {
+                name: segment[f"{side}_{name}"]
+                for name in ("status", "offset", "method", "reason", "windows", "peak_ratio")
+            }
+            key = f"{segment['key']}.{side}"
+            refused = of["status"] == "refused"
+            assert (of["offset"] is None) == (of["method"] is None) == refused, key
+            assert (of["reason"] is not None) == refused, key
+            if of["method"] == "fine":
+                assert of["peak_ratio"] is None and of["windows"] <= 12, key
+            if of["method"] == "windows":
+                assert of["peak_ratio"] is not None, key
+            boundaries[key] = (of["status"], of["reason"] if refused else of["method"])
+    return boundaries
 
 
-def test_a_document_with_steps_refusals_and_inheritance_validates() -> None:
-    # The golden has neither steps nor refusals, so no reason appears in it. 20 s cut
-    # out of the target at 120 s: inside b, and on the boundary of c and d.
+FINE = ("measured", "fine")
+
+
+def _target() -> tuple[np.ndarray, np.ndarray]:
+    """The target's envelope, whole and with 20 s cut out at 120 s."""
     _, series = decode_envelope(_golden("reference_aac.envelope"))
-    cut = np.concatenate([series[:12_000], series[14_000:]])
+    return series, np.concatenate([series[:12_000], series[14_000:]])
 
-    inside = _aligned(cut, ("a", 5, 118), ("b", 118, 145), ("e", 145, 235))
+
+def test_a_document_with_steps_and_refusals_validates() -> None:
+    # The golden has neither steps nor refusals, so no reason appears in it.
+    _, cut = _target()
+
+    # Inside b, whose end has no matching sound of its own, and meets no Segment.
+    inside = _aligned(_noisy(cut, 124, 125), ("a", 5, 118), ("b", 118, 145), ("e", 146, 235))
     assert inside["steps"], "the cut should show as a step"
     assert _boundaries(inside) == {
-        "a.start": ("measured", None),
-        "a.end": ("measured", None),
-        "b.start": ("refused", "cut_short"),
+        "a.start": FINE,
+        "a.end": FINE,
+        "b.start": FINE,
         "b.end": ("refused", "cut_short"),
-        "e.start": ("measured", None),
-        "e.end": ("measured", None),
+        "e.start": FINE,
+        "e.end": FINE,
     }
     _validate(inside, SCHEMA)
 
+    # In the cut itself, where the target has no sound to match.
     across = _aligned(cut, ("c", 5, 130), ("d", 130, 235))
     assert _boundaries(across) == {
-        "c.start": ("measured", None),
+        "c.start": FINE,
         "c.end": ("refused", "blind"),
         "d.start": ("refused", "blind"),
-        "d.end": ("measured", None),
+        "d.end": FINE,
     }
     _validate(across, SCHEMA)
 
-    # f is too short to measure, between two that agree: refused first, then inherited,
-    # which clears its reason.
-    between = _aligned(cut, ("a", 5, 100), ("f", 100, 101), ("g", 101, 235))
-    assert _boundaries(between)["f.start"] == _boundaries(between)["f.end"] == ("inherited", None)
-    assert between["segments"][1]["start_offset"] is not None
+
+def test_a_document_with_inherited_boundaries_validates() -> None:
+    # Noise beside a boundary stops its fine match, which would otherwise measure it.
+    series, cut = _target()
+
+    # b is short and wholly in the noise, between two neighbours that agree.
+    between = _aligned(_noisy(series, 114, 126), ("a", 5, 116), ("b", 116, 124), ("c", 124, 235))
+    assert _boundaries(between) == {
+        "a.start": FINE,
+        "a.end": ("measured", "windows"),
+        "b.start": ("inherited", "neighbours"),
+        "b.end": ("inherited", "neighbours"),
+        "c.start": ("measured", "windows"),
+        "c.end": FINE,
+    }
     _validate(between, SCHEMA)
+
+    # Where a and b meet, before the cut, only a's side has sound that matches.
+    shared = _aligned(_noisy(cut, 118.3, 120), ("a", 5, 118), ("b", 118, 145), ("e", 145, 235))
+    assert _boundaries(shared) == {
+        "a.start": FINE,
+        "a.end": FINE,
+        "b.start": ("inherited", "shared"),
+        "b.end": FINE,
+        "e.start": FINE,
+        "e.end": FINE,
+    }
+    a, b, _ = shared["segments"]
+    assert b["start_offset"] == a["end_offset"]
+    _validate(shared, SCHEMA)
 
 
 def test_a_boundary_the_target_never_reaches_says_so_and_validates() -> None:
-    # The target stops at 200 s, the last Segment at 235 s. Version 3 leaves the windows
-    # past the target's end out of the count, so the Segment's start is measured.
-    _, series = decode_envelope(_golden("reference_aac.envelope"))
+    # The target stops at 200 s, the last Segment at 235 s.
+    series, _ = _target()
     document = _aligned(series[:20_000], ("a", 5, 100), ("b", 100, 180), ("c", 180, 235))
     refused = {k: v for k, v in _boundaries(document).items() if v[0] == "refused"}
     assert refused == {"c.end": ("refused", "outside")}
     last = document["segments"][-1]
     assert last["end_offset"] is None and last["end_located"] == 0
-    assert last["start_located"] == last["start_windows"] == 5
     _validate(document, SCHEMA)
 
 
-def test_the_schema_admits_a_reason_it_does_not_know() -> None:
-    # A later version may add one (cannobserv#906): a string, not an enum.
-    document = json.loads(V2_DOCUMENT)
+@pytest.mark.parametrize("name", ["reason", "method"])
+def test_the_schema_admits_a_value_it_does_not_know(name: str) -> None:
+    # A later version may add one (cannobserv#906, cannobserv#938): a string, not an enum.
+    document = json.loads(_golden("alignment.v2.json"))
     segment = document["segments"][0]
-    known = segment | {"start_status": "refused", "start_offset": None}
-    _validate(document | {"segments": [known | {"start_reason": "something_new"}]}, SCHEMA)
-    for wrong in ({"start_reason": 1}, {"end_located": "3"}, {"end_located": 1.5}):
+    for side in ("start", "end"):
+        for value in ("something_new", None):
+            new = segment | {f"{side}_{name}": value}
+            _validate(document | {"segments": [new]}, SCHEMA)
         with pytest.raises(AssertionError):
-            _validate(document | {"segments": [known | wrong]}, SCHEMA)
+            _validate(document | {"segments": [segment | {f"{side}_{name}": 1}]}, SCHEMA)
 
 
-def test_what_processor_writes_always_carries_the_new_fields() -> None:
+def test_the_schema_refuses_a_count_that_is_not_an_integer() -> None:
+    document = json.loads(_golden("alignment.v2.json"))
+    segment = document["segments"][0]
+    for wrong in ("3", 1.5):
+        with pytest.raises(AssertionError):
+            _validate(document | {"segments": [segment | {"end_located": wrong}]}, SCHEMA)
+
+
+def test_what_processor_writes_always_carries_the_optional_fields() -> None:
     # Optional for a reader of old documents, never for the writer.
     outcome = align(_golden("reference.envelope"), None, SPEC, _golden("reference_aac.envelope"))
     for segment in json.loads(outcome.output)["segments"]:
-        assert SINCE_V3 <= segment.keys()
+        assert OPTIONAL <= segment.keys()
 
 
 def test_the_validator_refuses_what_the_schema_refuses() -> None:
