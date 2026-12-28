@@ -238,6 +238,8 @@ sudo sed -i '/^GOOGLE_APPLICATION_CREDENTIALS=/d' /etc/processor/.env
 sudo chown -R root:root /etc/processor && sudo chmod 700 /etc/processor
 sudo chmod 600 /etc/processor/.env /etc/processor/co-gcs-processor-writer.json   # by name: a glob is expanded as exedev, and * skips .env
 cd ~/processor && git pull --ff-only && scripts/deploy.sh   # builds, installs the unit, restarts, verifies
+# a new host, where the unit is not enabled yet: the line above starts nothing. Then:
+sudo systemctl enable --now processor && scripts/deploy.sh --verify "$(cat /srv/processor/live/REVISION)"
 ```
 
 Then run § Containment's checks, and wait for the next shadow command: `ack: complete` with its digests, and Watcher still reporting a match.
