@@ -783,10 +783,14 @@ async def test_a_spec_the_transform_refuses_is_a_terminal_extraction_error(h: Ha
             "FeaturesSpec algorithm_version 2",
         ),
         (h.align_message(source_spec=ALIGN_SPEC | {"window_ms": 1.5}), "not a valid AlignSpec"),
-        # What Archiver sends until it adopts co-core 0.60.0 (#239, archiver#718).
         (
             h.align_message(source_spec=ALIGN_SPEC | {"algorithm_version": 2}),
-            "asks AlignSpec algorithm_version 2; this processor runs",
+            "asks AlignSpec algorithm_version 2; this processor runs 4",
+        ),
+        # What Archiver sends until it adopts co-core 0.61.0 (#275, archiver#741).
+        (
+            h.align_message(source_spec=ALIGN_SPEC | {"algorithm_version": 3}),
+            "asks AlignSpec algorithm_version 3; this processor runs 4",
         ),
     ):
         h.publisher.effects.clear()
