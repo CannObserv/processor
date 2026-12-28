@@ -28,7 +28,7 @@ REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "audit_lock.sh"
 WORKFLOW = REPO / ".github" / "workflows" / "audit.yml"
 CI_WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
-DEPLOY = REPO / "scripts" / "deploy.sh"
+DEPLOY = REPO / "scripts" / "deploy_hooks.sh"
 ROUTING_ANCHOR = "docs/DEPENDENCIES.md#extraction-dependencies"
 
 # uv < 0.11.19 has no ``audit-command`` name (astral-sh/uv#19645): its parser
@@ -334,7 +334,7 @@ def test_the_audit_is_outside_the_deploy_gate(audit: dict) -> None:
     """A finding must never block ``scripts/deploy.sh``: the gate reads ``ci.yml``'s
     push run alone, and ``ci.yml`` runs no audit."""
     deploy = DEPLOY.read_text()
-    assert "actions/workflows/ci.yml/runs" in deploy
+    assert re.search(r"^CI_WORKFLOW=ci\.yml$", deploy, re.M)
     assert "audit.yml" not in deploy
     assert "audit_lock" not in CI_WORKFLOW.read_text()
     assert audit["name"] != yaml.safe_load(CI_WORKFLOW.read_text())["name"]

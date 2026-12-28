@@ -97,7 +97,7 @@ Ported from broker#112 (#81). `scripts/shellcheck.sh` lints this repo's own shel
 - **Not `.skills/`:** the vendored refresh hook rewrites `doctor.sh` there.
 - A finding in either is an issue on gregoryfoster/skills.
 
-`ci.yml` runs the script over the tree as a step of `lint`. A step, not a job: `deploy.sh`'s `CI_JOBS` gate covers it as is, and a new job would need a `CI_JOBS` entry.
+`ci.yml` runs the script over the tree as a step of `lint`. A step, not a job: `deploy_hooks.sh`'s `CI_JOBS` gate covers it as is, and a new job would need a `CI_JOBS` entry.
 
 A commit runs it over what is staged, along with `ruff check` and `ruff format --check` over staged Python, once the clone opts in:
 

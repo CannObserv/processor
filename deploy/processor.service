@@ -6,6 +6,11 @@ Description=Processor: consume content.process, extract, store by hash, publish 
 Documentation=https://github.com/CannObserv/processor/blob/main/docs/DEPLOYMENT.md
 Wants=network-online.target tailscaled.service
 After=network-online.target tailscaled.service
+# A cap on restarts (#273), in [Unit], where systemd reads it. RestartSteps= below
+# stays under it: at most 8 automatic starts fall in 300 s, so a GCS outage never
+# reaches it. Repeated manual restarts can: `systemctl reset-failed processor`.
+StartLimitIntervalSec=300
+StartLimitBurst=10
 
 [Service]
 Type=exec
@@ -38,7 +43,11 @@ Environment=CO_PROCESSOR_LIVE_MONITOR_ID=01M4H5FH3PTPGEB24XYQJ4NG7A
 # mixes two releases in one process or its children.
 ExecStart=/srv/processor/live/.venv/bin/processor run
 Restart=on-failure
+# After 5, 11 and 26 s, then every 60 s, for as long as it takes. The count never
+# resets by itself: a deploy, a `reset-failed`, or a restart while it runs does that.
 RestartSec=5
+RestartSteps=3
+RestartMaxDelaySec=60
 
 # Memory (spec §2, §4): a cap below the VM's 8 GB. Each extraction child carries its
 # own RLIMIT_AS (3 GiB) and volunteers as the OOM victim (oom_score_adj 1000), so

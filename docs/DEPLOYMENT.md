@@ -8,104 +8,107 @@ The rest of the runbook, by topic (#126): [PROVISIONING.md](PROVISIONING.md) (pr
 
 | Thing | Value |
 |---|---|
-| Service | systemd unit `processor` — [deploy/processor.service](../deploy/processor.service), runbook [docs/DEPLOYMENT.md](DEPLOYMENT.md); live since 2026-10-02. Runs as user `processor` (no sudo, not in `docker`, no home) from `/srv/processor/live` → `releases/<build>`, a read-only release `scripts/deploy.sh` builds from a commit on `origin/main` (#2; the cohort standard, broker#22 / status#9). **Never from a checkout** |
+| Service | systemd unit `processor` — [deploy/processor.service](../deploy/processor.service), runbook [docs/DEPLOYMENT.md](DEPLOYMENT.md); live since 2026-10-02. Runs as user `processor` (no sudo, not in `docker`, no home) from `/srv/processor/live` → `releases/<build>`, root's read-only release, which `scripts/deploy.sh` builds from a commit on `origin/main` (#2, #273). **Never from a checkout** |
 
 ## Releases, not a checkout
 
-**The unit runs a release, never a checkout** (#2). Processor follows the cohort's release standard, broker#22, as CannObserv/status#9 shipped it. That spec is `docs/specs/2026-09-30-deploy-releases-design.md` in CannObserv/status, decisions R1–R13.
+**The unit runs a release, never a checkout** (#2), and a deploy is the cohort's shared core (#273):
+
+| File | Whose |
+|---|---|
+| `scripts/deploy.sh` | `deploying-releases`' core, installed. **Never edit it:** its sha256 marker is tested. Raise a change on gregoryfoster/skills; update it as [SKILLS.md § Refresh](SKILLS.md#refresh) says |
+| `scripts/deploy_hooks.sh` | ours: the settings, `post_build_check` and `verify`. The contract is the skill's [hook-contract.md](../skills-vendor/gregoryfoster-skills/skills/deploying-releases/references/hook-contract.md) |
+| `tests/deploy/` | the skill's harness (never edited) and unit rules, with our hooks' tests |
 
 ```
-/srv/processor/                      exedev's, 755
+/srv/processor/                      root:root, 755
   releases/<build>/   git archive of one commit on origin/main, its own .venv (co-core
                       from the co-pypi index, each file held to the lock's sha256);
-                      REVISION written last; a-w, go+rX
+                      REVISION written last; root's, a-w, a+rX
   live -> releases/<build>           processor.service, processor-drift.service
 ```
 
 - **`<build>` is the commit's 12-character short SHA.** `REVISION` holds it. A directory without `REVISION` is an interrupted build, and the next deploy rebuilds it. The `starting` record reports the build, from `REVISION` (`dev` outside a release).
 - **Nothing done in a checkout reaches the unit.** Branches, uncommitted edits, `uv sync` and the skills hook's commits all stay in the checkout. `~/processor` stays the operator's clone, and `scripts/deploy.sh` builds from it.
 - **The venv:**
-  - built with `uv sync --locked --no-dev --no-editable --compile-bytecode --python /usr/bin/python3.12`, inside the release, with `UV_LINK_MODE=copy`, through the checkout's `scripts/co-pypi.sh` (#121); uv's Linux default hardlinks from `~/.cache/uv`, which would make every release file the same inode as the cache's and each dev venv's. The release's `chmod` would then reach them, and an edit to any of them would reach production (CR 11);
+  - built by `exedev` with `uv sync --locked --no-dev --compile-bytecode --link-mode copy --python /usr/bin/python3.12`, inside the release, through the checkout's `scripts/co-pypi.sh` (#121). Copied, because uv's default hardlinks would share each file with uv's cache and every dev venv (CR 11);
+  - **non-editable,** from `export UV_NO_EDITABLE=1` in the hooks, so `sys.path`, and with it the child's allowlist, holds only the stdlib and `site-packages`. `post_build_check` refuses a build where it didn't hold;
   - never synced at start: the unit runs the venv's own `processor` entry point;
-  - non-editable, so `sys.path`, and with it the child's allowlist, holds only the stdlib and `site-packages`;
-  - on the system interpreter, because `processor` can't read anything under `/home` (`/home/exedev` is 0750, and the unit sets `ProtectHome=yes`).
-- **Ownership:** the releases are `exedev`'s and read-only. `processor` reads them but isn't the owner, so it can never make them writable again. That is the cohort's goal 5 without root-owned releases (status#14).
-
-**Where processor differs from Status:**
-- there is no `dev` target; the smoke run on the scratch bus is the rehearsal;
-- there's no database, so no migration step;
-- it verifies through the journal and the smoke run, since it has no HTTP endpoint;
-- the venv entry point stands in for `uv run --frozen --no-sync`.
-
-Status's CI gate (status#11) is adopted as § The CI gate (#34), and its drift check (status#12) as MONITORING.md § The drift check (#35), which reports to Status instead of healthchecks.io.
+  - on the system interpreter, because `processor` can't read anything under `/home`.
+- **Ownership:** root's, so neither `processor` nor `exedev` can change what runs without `sudo`, which journals it. The deploy takes `sudo` itself, and refuses while `/srv/processor` or `releases/` isn't root's.
+- There is no `dev` target (the smoke run is the rehearsal) and no database, so no migration step.
 
 ## Deploy a change: `scripts/deploy.sh`
 
-Run as `exedev`, from `~/processor`, after the PR merges. It needs `git`, `uv`, `jq`, `curl` and `flock` (util-linux) on the `PATH`, HTTPS to `api.github.com`, and for a build the co-pypi reader's key ([PROVISIONING.md § GCP provisioning](PROVISIONING.md#gcp-provisioning)) with HTTPS to `oauth2.googleapis.com` (the mint) and `us-west1-python.pkg.dev` (the index), plus `sudo` for `systemctl`, `systemd-run` and the unit file; `co-processor` has all of them. The script fetches `origin` itself:
+Run as `exedev`, from `~/processor`, after the PR merges. It needs `git`, `uv`, `jq`, `curl` and `flock` on the `PATH`, passwordless `sudo`, HTTPS to `api.github.com`, and for a build the co-pypi reader's key ([PROVISIONING.md § GCP provisioning](PROVISIONING.md#gcp-provisioning)) with HTTPS to `oauth2.googleapis.com` (the mint) and `us-west1-python.pkg.dev` (the index); `co-processor` has all of them. The script fetches `origin` itself:
 
 ```bash
 cd ~/processor && git pull --ff-only     # for the skills hook; the deploy fetches on its own
 scripts/deploy.sh                        # origin/main, once its CI passed
 scripts/deploy.sh <build>                # any commit on origin/main with green CI: a rollback
 scripts/deploy.sh --skip-ci [<build>]    # without asking CI: an emergency, logged
-journalctl -t processor-deploy -n 20     # "CI passed for …", "live -> <build> (was …)", then "live is on <build>: pid <N> …"
+scripts/deploy.sh --build-only           # build the release and stop
+scripts/deploy.sh --verify [<build>]     # restart and prove it, even if live already runs it
+journalctl -t processor-deploy -n 20     # "live -> <build> …", "processor runs <build>: …", "live is on <build>"
 ```
 
-**The journal holds the verdict** (`-t processor-deploy`, #93). A verified deploy ends with `live is on <build>: pid <N> logged starting (child_containment required), then consuming; the smoke run passed`: both proofs of step 4, `<N>` the new `MainPID`. A `live -> <build>` with no `live is on <build>` after it was never verified: a rollback (`live rolled back to …` / `… NOT answering`), an interrupt (below), or a SIGKILL, which leaves nothing. Before #93's deploy only the switch was journaled.
+**The journal holds the verdict** (`-t processor-deploy`, #93). A verified deploy ends with two lines: our hook's `processor runs <build>: pid <N> logged starting (child_containment required), then consuming; the smoke run passed`, then the core's `live is on <build>`. A `live -> <build>` with no `live is on <build>` after it was never verified: a rollback (`live rolled back after <build> failed` / `… NOT answering`), an interrupt (below), or a SIGKILL, which leaves nothing. Before #273 one line, `live is on <build>: pid <N> …`, held both; before #93 only the switch was journaled.
 
-A merge that changes nothing under `src/`, `deploy/`, `scripts/deploy.sh`, `pyproject.toml` or `uv.lock` needs no deploy. Nor does the patching knob alone: the report and the patch-due check read the main checkout's (#199, PATCHING.md § The daily report). That list is `RUNTIME_DIRS` and `RUNTIME_FILES` in `src/processor/drift.py`, and the drift check alerts on it (MONITORING.md § The drift check).
+A merge that changes nothing under `src/`, `deploy/`, `scripts/deploy.sh`, `scripts/deploy_hooks.sh`, `pyproject.toml` or `uv.lock` needs no deploy. Nor does the patching knob alone: the report and the patch-due check read the main checkout's (#199, PATCHING.md § The daily report). That list is `RUNTIME_DIRS` and `RUNTIME_FILES` in `src/processor/drift.py`, and the drift check alerts on it (MONITORING.md § The drift check).
 
 **In order:**
 0. **Ask CI** whether the commit passed (§ The CI gate). A refusal builds nothing.
-1. **Build** `releases/<build>`, or reuse a complete one whose venv still imports `processor`, co-core and lxml. A release that `live` runs is never rebuilt in place. The service user must exist, or nothing switches.
-   - **The index** (#121): the release's `uv sync --locked` runs through the checkout's `scripts/co-pypi.sh`, which mints the co-pypi reader's token for that one `uv`. `--locked` holds every file uv installs to the release's `uv.lock` sha256 and refuses a miss. That is the content check #87's wheelhouse check was, before #121 retired it with its digest table.
-   - A key that mints nothing, or an index that refuses, fails the sync: `uv sync failed for <build>; nothing switched`, exit 1.
-   - A lock from before #121 (co-core from `./.wheelhouse`) is refused and journaled (`refused <build>: … (before #121) …; nothing switched`), with the way back: § Rollback.
-2. **Switch** `live` (an atomic rename). Then install every `deploy/*.service` and `deploy/*.timer` from the release that differs from its installed copy (#35, as status#18), with one `daemon-reload`. A changed timer is `try-restart`ed so it re-arms. Each replaced copy is kept aside for step 5.
-3. **Restart.** `reset-failed` comes first, in case a crash loop hit the start limit. The restart lets the in-flight command finish (`KillMode=mixed`: SIGTERM reaches the consumer, not its extraction child), for up to `TimeoutStopSec=240`.
-4. **Verify,** within `PROCESSOR_DEPLOY_VERIFY_SECONDS` (300):
-   - the new `MainPID` logs `starting` with this build and `child_containment: required`, then `consuming`;
+1. **Build** `releases/<build>`, or reuse a complete one that is root's and still imports `processor`, co-core and lxml. A release that `live` runs is never rebuilt in place. The service user must exist, or nothing switches.
+   - **The index** (#121): `--locked` holds every file uv installs to the release's `uv.lock` sha256 and refuses a miss. A key that mints nothing, or an index that refuses, fails the sync: `uv sync failed for <build>; nothing switched`, exit 1.
+   - A lock from before #121 (co-core from `./.wheelhouse`) is refused and journaled: § Rollback.
+2. **Switch** `live` (an atomic rename). Then install every unit under `deploy/` that differs from its installed copy (#35), with one `daemon-reload`, and check that systemd loaded it. A changed timer is `try-restart`ed so it re-arms; one that won't fails the deploy. Each replaced copy is kept aside for step 5.
+3. **Restart.** `reset-failed` comes first, which also clears the restart count (§ Restarts). The restart lets the in-flight command finish (`KillMode=mixed`: SIGTERM reaches the consumer, not its extraction child), for up to `TimeoutStopSec=240`.
+4. **Verify** (our `verify` hook), within `PROCESSOR_DEPLOY_VERIFY_SECONDS` (300):
+   - the new process, by its invocation and pid, logs `starting` with this build and `child_containment: required`, then `consuming`;
    - then the **smoke run** passes on this build under `required`. It runs `scripts/smoke_scratch_bus.py` through `systemd-run` with the unit's user, env file, credentials (and their `SetCredential=` fallbacks, #39 CR 1) and sandboxing:
      - **Bus:** the scratch Redis (db 14), never the broker. A test suite can run meanwhile, since it starts its own server (#252). Another smoke run can't: this one refuses a database that already holds its streams.
-     - **Command:** one real command through the real consumer loop and the contained child.
-     - **Input:** from the committed real corpus.
+     - **Command:** one real command from the committed real corpus, through the real consumer loop and the contained child.
      - **Output:** the production bucket, write-if-absent, so a repeat run writes nothing new.
-     - **Pass:** it prints `"result": "pass"` when the fact matches Watcher's recorded fingerprint, the entry is acked, and the object reads back intact.
-5. **On failure:** switch back (the units too: replaced copies go back, added ones are removed), restart, and prove the old build the same way.
-   - Exit 1 when the old build answers.
-   - Exit 4 when nothing answers: the old build failed too, or there was nothing to switch back to. On a first deploy, the unit it replaced goes back and the service restarts on it, and § Rollback applies.
+     - **Pass:** the fact matches Watcher's recorded fingerprint, the entry is acked, and the object reads back intact.
+   - The drift check has no verify: it watches the deploy, and never decides one (#35). The deploy notes it as `not verified`.
+5. **On failure:** switch back (the units too: replaced copies go back, added ones are removed), restart, and prove the old build with the same hook. Exit 1 when it answers, 4 when it doesn't.
 
-**On success,** a timer this deploy installed for the first time is enabled (`systemctl enable --now`), so a deploy that was switched back never ran it. A timer installed before is never enabled again, so an operator's `disable` sticks. A timer that won't enable or re-arm is a note, never a switch back: it watches the deploy, it never decides one. Still by hand: `sudo systemctl reenable <unit>` after its `[Install]` section changes, and retiring a unit (`disable --now`, remove the file, `daemon-reload`), since a unit gone from `deploy/` stays installed.
+**On success,** a new timer that `ENABLE_NEW` in the hooks names is enabled: **add each new timer there.** One installed before is never enabled again, so an operator's `disable` sticks. Still by hand: `sudo systemctl reenable <unit>` after its `[Install]` section changes, and retiring a unit (`disable --now`, remove the file, `daemon-reload`), since a unit gone from `deploy/` stays installed.
 
-Then the host configs under `deploy/` (`HOST_CONFIGS`: tailscaled's drop-in, [NETWORK.md § tailscaled's OOM rank](NETWORK.md#tailscaleds-oom-rank); the apt files and needrestart's, [PATCHING.md § Patching](PATCHING.md#patching) and [§ Node.js](PATCHING.md#nodejs-agent-tooling-only); the disk GC's, [MONITORING.md § Disk GC](MONITORING.md#disk-gc)) are compared with their installed copies. A difference is a note, never an install, and is journaled, as is an installed unit the release lacks. The deploy keeps the 5 most recently deployed releases plus `live`.
+Then the host configs under `deploy/` (`HOST_CONFIGS`: tailscaled's drop-in, [NETWORK.md § tailscaled's OOM rank](NETWORK.md#tailscaleds-oom-rank); the apt files and needrestart's, [PATCHING.md § Patching](PATCHING.md#patching) and [§ Node.js](PATCHING.md#nodejs-agent-tooling-only); the disk GC's, [MONITORING.md § Disk GC](MONITORING.md#disk-gc)) are compared with their installed copies. A difference is printed, never installed and not journaled, as is an installed unit the release lacks. The deploy keeps 5 releases besides `live` and the one it replaced.
 
 **Interrupted** (INT, TERM or HUP: Ctrl-C, or an agent's tool call timing out), the deploy says where it stopped once the step in progress ends:
-- before the switch: `interrupted before the switch; nothing switched`, exit 1, nothing journaled;
-- after it, the switch back included: `interrupted on <build> <stage>: live -> <link>, unverified`, journaled, exit 4. Deploy again, or deploy the build it should run;
-- after the verify: `interrupted after the verify; live is on <build>, verified`, journaled, exit 0. While it enabled a timer it installed new, the line ends `sudo systemctl enable --now <timer>`: run it, since no later deploy counts that timer as new.
+- before the switch: `nothing switched`, exit 1, nothing journaled;
+- after it: `interrupted on <build> <stage>: live -> <link>, unverified`, journaled, exit 4. Deploy again, or deploy the build it should run. A new timer may be left disabled, which no later deploy enables: `systemctl list-timers 'processor*'`.
 
 A signal to the script alone, not its process group, waits for the step in hand: up to `TimeoutStopSec=240` in a restart.
 
-| Variable | Default | What |
+| `PROCESSOR_DEPLOY_…` | Default | What |
 |---|---|---|
-| `PROCESSOR_DEPLOY_ROOT` | `/srv/processor` | releases and the `live` link |
-| `PROCESSOR_DEPLOY_ETC` | `/etc` | the units go in `systemd/system/`; host configs are compared there |
-| `PROCESSOR_DEPLOY_KEEP` | `5` | releases kept besides `live` |
-| `PROCESSOR_DEPLOY_VERIFY_SECONDS` | `300` | how long the new process has to start, past `TimeoutStopSec=240` |
-| `PROCESSOR_DEPLOY_PYTHON` | `/usr/bin/python3.12` | the interpreter each venv is built on |
-| `PROCESSOR_DEPLOY_CI_WAIT_SECONDS` | `600` | how long to wait for a pending CI run |
-| `PROCESSOR_DEPLOY_CI_POLL_SECONDS` | `30` | how often to ask while waiting |
+| `ROOT` | `/srv/processor` | releases and the `live` link |
+| `HOST` | empty | a prefix for `/etc`: the tests' tree |
+| `KEEP` | `5` | releases kept besides `live` and the one it replaced |
+| `VERIFY_SECONDS` | `300` (ours; the core's is 120) | how long the new process has to start |
+| `PYTHON` | `/usr/bin/python3.12` | the interpreter each venv is built on |
+| `CI_WAIT_SECONDS`, `CI_POLL_SECONDS` | `600`, `30` | how long to wait for a pending CI run, and how often to ask |
 
 A stop mid-reclaim finishes the command in hand and leaves the rest pending. A command killed mid-flight stays pending, and the reclaim re-runs it after `reclaim_min_idle_ms`. That includes two stops that run past `TimeoutStopSec`, so systemd SIGKILLs the command: one during an `align`, whose own timeout is 240 s (#197), and one during a GCS outage, whose library retries can push one command to about 435 s. That is safe (nothing was acked) and deliberate (a deploy never hangs for minutes).
 
+### Restarts
+
+**`processor` retries forever, more slowly each time** (#273): after 5, 11 and 26 s, then every 60 s. `StartLimitBurst=10` in 300 s is the cap, and automatic restarts alone reach 8, so a GCS outage never trips it.
+
+- **The count never resets by itself** (measured, systemd 255). After 3 automatic restarts, however far apart, each later crash waits the full 60 s. `systemctl show -p NRestarts processor` reads it. A deploy clears it, as does `sudo systemctl reset-failed processor`, or a restart while the service runs. A restart during the wait doesn't.
+- **Repeated manual restarts during an outage can trip the cap.** The unit then stays `failed` (`start-limit-hit`) and liveness goes `missing`: `sudo systemctl reset-failed processor && sudo systemctl restart processor`.
+
 ### The CI gate
 
-**A deploy needs the commit's CI to have passed** (#34, ported from status#11). Before anything is built, `deploy.sh` asks GitHub's Actions API about the commit. It refuses unless `lint`, `test` and any other job in the run all succeeded. The refusal names each job that didn't, with its conclusion, and links the run. A refused deploy changes nothing.
+**A deploy needs the commit's CI to have passed** (#34). Before anything is built, `deploy.sh` asks GitHub's Actions API about the commit. It refuses unless `lint`, `test` and any other job in the run all succeeded. The refusal names each job that didn't, with its conclusion, and links the run. A refused deploy changes nothing.
 
 - **Which run.** The newest `push` run of `ci.yml` on `main` for exactly that commit. A `pull_request` run on the same SHA (a PR's head, on `main` since #184 as a merge commit's parent) doesn't count, nor does a `workflow_dispatch` run. A re-run counts, since GitHub reports a run's latest attempt.
   - That run always runs the full suite. The local-gate attestation skips the suite only on a PR's run ([DEPENDENCIES.md § Local-gate attestation](DEPENDENCIES.md#local-gate-attestation), #147).
 - **The run and every job in it must be `success`.** A `skipped` job leaves the run's own conclusion `success`, so the gate reads the jobs too.
-  - `CI_JOBS` in `deploy.sh` (`lint test`) is a floor, and `tests/test_deploy.py` holds `ci.yml` to it. Any other job counts without being named there.
+  - `CI_JOBS` in `deploy_hooks.sh` (`lint test`) is a floor, and `tests/deploy/` holds `ci.yml` to it. Any other job counts without being named there.
   - A job renamed in `ci.yml` must be renamed in `CI_JOBS`. A build from before the rename then lacks the new name, so rolling back to it needs `--skip-ci`.
 - **Cancelled is not a verdict,** and has nothing to fix. The refusal says `run concluded cancelled`: re-run it from its page (a re-run counts), or deploy a newer commit. It happens two ways:
   - **By hand.** Someone cancelled it from its page. A newer push no longer does: GitHub keeps only one *pending* run per concurrency group, and since #206 `ci.yml`'s group on `main` is the commit's own, so no push run waits behind another's.
@@ -114,7 +117,7 @@ A stop mid-reclaim finishes the command in hand and leaves the rest pending. A c
 - **No run: deploy the tip of the push.** A merge pushes every commit of the PR, then its merge commit (since #184), and GitHub runs CI only on the newest commit of each push. #33 put 21 commits on `main`, and only `fe19a2b` has a run.
   - `scripts/deploy.sh <an intermediate commit>` is refused at once: deploy the tip of its push, or pass `--skip-ci`.
   - The tip may have been pushed seconds ago, so it waits, as for a pending run. A tip that never gets a run (`[skip ci]`) is refused when the wait ends; pass `--skip-ci` rather than wait.
-- **No token.** The repo is public, so the API answers without one, at 60 requests an hour per address. A deploy costs 2 requests, or up to 22 if it waits the full 10 minutes. Whether `co-processor`'s egress address is shared with other VMs is unknown.
+- **No token.** The repo is public, so the API answers without one, at 60 requests an hour per address. A deploy costs 2 requests, or up to 22 if it waits the full 10 minutes. The cohort's VMs share the address, and two siblings' deploys were refused in December 2026: `CI_AUTH=token` in the hooks is the way out, if ours is.
   - If GitHub refuses or can't be reached (a 403 rate limit, a 5xx, a timeout, an answer that is empty or not a JSON object), the deploy says so, with GitHub's message when there is one, and builds nothing. Wait, or pass `--skip-ci`. It never passes.
   - If the repo goes private, the API answers 404, and the gate needs a read-only token.
 - **Rollbacks are gated too.** One rule: a kept release proves it was built, not that its CI passed. Every deploy so far was the tip of its push, so its run exists, and a rollback to it normally passes. When GitHub is slow or rate-limited mid-incident, `scripts/deploy.sh --skip-ci <old build>`.
@@ -123,8 +126,9 @@ A stop mid-reclaim finishes the command in hand and leaves the rest pending. A c
 
 ## Rollback
 
-- **A failed deploy** switches back by itself (exit 1). `scripts/deploy.sh <old build>` rolls back on purpose; the old release still exists among the 5 kept, so nothing is rebuilt. It is gated on the old build's CI like any deploy; if GitHub can't answer, add `--skip-ci` (§ The CI gate).
-- **Past #121**, to a build no longer kept: this `deploy.sh` refuses its lock, which resolves co-core from `./.wheelhouse`. A kept release is reused and needs nothing. For one that isn't kept, run that commit's own `scripts/deploy.sh` from a worktree at it: `git worktree add ../processor-<build> <build>`, then `ln -s ~/processor/.wheelhouse ../processor-<build>/.wheelhouse`, then `../processor-<build>/scripts/deploy.sh <build>`. Its `deploy.sh` checks the wheelhouse against its own table. `~/processor/.wheelhouse/` stays on the host for this; `scripts/build_wheelhouse.sh` is in that commit. Documented, not exercised.
+- **A failed deploy** switches back by itself (exit 1). `scripts/deploy.sh <old build>` rolls back on purpose; the old release still exists among those kept, so nothing is rebuilt. Today's hooks verify it, whichever build it is. It is gated on the old build's CI like any deploy; if GitHub can't answer, add `--skip-ci` (§ The CI gate).
+- **Past #273**, to the old script: `sudo chown -hR exedev:exedev /srv/processor`, then `scripts/deploy.sh <old build>` from a worktree at a commit before #273. A build from before it needs none of that: the shared core deploys it.
+- **Past #121**, to a build no longer kept: this `deploy.sh` refuses its lock, which resolves co-core from `./.wheelhouse`. A kept release is reused and needs nothing. For one that isn't kept, run that commit's own `scripts/deploy.sh` from a worktree at it: `git worktree add ../processor-<build> <build>`, then `ln -s ~/processor/.wheelhouse ../processor-<build>/.wheelhouse`, then the `chown` above, then `../processor-<build>/scripts/deploy.sh <build>`. Its `deploy.sh` checks the wheelhouse against its own table. `~/processor/.wheelhouse/` stays on the host for this; `scripts/build_wheelhouse.sh` is in that commit. Documented, not exercised.
 - **Past #87**, to a build no longer kept: the rebuild is refused, since the old `pyproject.toml` pins no wheelhouse digest. Falling back to unchecked would undo the check. Roll back to a kept release instead.
 - **Past #35** (to `428af0e2a016` or older): the old release has no `processor-drift.*` units and no `processor drift`. A deploy never removes a unit, and it names each one the release lacks, so the timer keeps firing. Each run then exits 2 with a usage line and checks in nothing, and `co-processor-drift` goes `missing`. So when rolling back past #35, run `sudo systemctl disable --now processor-drift.timer`, and ask Status's operator to pause the monitor (`"enabled": false`). Rolling forward again doesn't re-enable a timer that is still installed: `sudo systemctl enable --now processor-drift.timer`.
 - **Past #39** (to a build before the liveness check-in): the old unit loads no Status key and the old build never checks in, so `co-processor-live` goes `missing` 20 min later. Ask Status's operator to pause it before rolling back.

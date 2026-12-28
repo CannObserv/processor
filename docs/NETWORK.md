@@ -68,7 +68,7 @@ The second unit polled every 0.25 s, starting 0.32 s (reboot) and 0.44 s (reset)
 - So the GCS preflight resolved through exe.dev's resolver. `starting` came at 21.74 and `consuming` at 21.76, about 1 s after `broker` became resolvable.
 - `NRestarts=0`. No backoff warning, no preflight failure, and no name-resolution error in the boot's journal.
 - The broker path is relayed now ([§ The path to the broker](#the-path-to-the-broker), 2026-12-23). At this boot it was direct on the first ping and still direct after 5 idle minutes.
-- `tests/test_main.py` pins the restart path: preflight failure exits 1, `Restart=on-failure`, inside the default start limit.
+- `tests/test_main.py` pins the restart path: preflight failure exits 1, `Restart=on-failure`, with a backoff that stays under the unit's start limit (#273).
 
 **With the unit installed, a hard reset on 2026-10-30 (#83)** (`ssh exe.dev restart co-processor`, the operator's, at about 17:54:12Z; the record is on #83):
 
@@ -85,7 +85,7 @@ The second unit polled every 0.25 s, starting 0.32 s (reboot) and 0.44 s (reset)
   - disk headroom checked in at boot + 6 min, and neither GC timer caught up.
 - **Nothing was in flight,** so nothing was reclaimed, and the DLQ stayed empty. A command caught mid-run would come back 10–11 min after its delivery (`reclaim_min_idle_ms` plus the 60 s tick), since a hard reset sends no SIGTERM and the command doesn't finish.
 
-On both paths, tailnet names such as `broker` don't resolve until tailscaled takes the file over, 1.5–1.6 s after it starts; public names do. The bus loop backs off and retries a name that does not resolve yet, as it does for any broker fault (`tests/test_consumer.py`). The GCS preflight's listing retries a connection error for up to 120 s (the storage client's `DEFAULT_RETRY`). A start that still fails exits 1, and systemd restarts it 5 s later.
+On both paths, tailnet names such as `broker` don't resolve until tailscaled takes the file over, 1.5–1.6 s after it starts; public names do. The bus loop backs off and retries a name that does not resolve yet, as it does for any broker fault (`tests/test_consumer.py`). The GCS preflight's listing retries a connection error for up to 120 s (the storage client's `DEFAULT_RETRY`). A start that still fails exits 1, and systemd restarts it after 5 s, then more slowly, up to every 60 s ([DEPLOYMENT.md § Restarts](DEPLOYMENT.md#restarts)).
 
 Check after a reboot:
 

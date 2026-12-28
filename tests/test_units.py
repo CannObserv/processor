@@ -1,10 +1,11 @@
 """``deploy/``: the units run a release as its own user, and every file is accounted for (#2).
 
 The cohort's release standard (broker#22; CannObserv/status#9's R1, R5, R11) and
-#2's containment, held on the tracked copy. ``tests/test_deploy.py`` covers how the
-deploy installs it.
+#2's containment, held on the tracked copy. ``tests/deploy/`` covers how the deploy
+installs it, and the cohort's own rules for units.
 """
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -151,20 +152,22 @@ class TestTheDriftUnits:
         assert _one("WantedBy", DRIFT_TIMER) == "timers.target"
 
 
-# What deploy.sh does with each file under deploy/: installs a unit, compares a host
-# config (HOST_CONFIGS in scripts/deploy.sh), or nothing (a script run by hand).
+# What a deploy does with each file under deploy/: installs a unit, compares a host
+# config (HOST_CONFIGS in scripts/deploy_hooks.sh), or nothing (a script run by hand).
 UNITS = {
     "processor.service",
     "processor-drift.service",
     "processor-drift.timer",
 }
 HOST_CONFIGS = {
-    "tailscaled.service.d/90-processor-oom.conf",
-    "apt/nodesource.sources",
-    "apt/nodesource.pref",
-    "apt/tailscale.pref",
-    "needrestart.conf.d/processor.conf",
-    "disk-gc/disk-gc.conf",
+    "tailscaled.service.d/90-processor-oom.conf": (
+        "/etc/systemd/system/tailscaled.service.d/90-processor-oom.conf"
+    ),
+    "apt/nodesource.sources": "/etc/apt/sources.list.d/nodesource.sources",
+    "apt/nodesource.pref": "/etc/apt/preferences.d/nodesource.pref",
+    "apt/tailscale.pref": "/etc/apt/preferences.d/tailscale.pref",
+    "needrestart.conf.d/processor.conf": "/etc/needrestart/conf.d/processor.conf",
+    "disk-gc/disk-gc.conf": "/etc/cannobserv/disk-gc/disk-gc.conf",
 }
 SCRIPTS = {"nodesource.sh"}
 
@@ -175,13 +178,18 @@ def test_every_file_under_deploy_is_accounted_for() -> None:
         for p in DEPLOY.rglob("*")
         if p.is_file() and "__pycache__" not in p.parts
     }
-    assert tracked == UNITS | HOST_CONFIGS | SCRIPTS
+    assert tracked == UNITS | HOST_CONFIGS.keys() | SCRIPTS
 
 
-def test_deploy_sh_compares_every_host_config() -> None:
-    script = (DEPLOY.parent / "scripts" / "deploy.sh").read_text()
-    for rel in HOST_CONFIGS:
-        assert f'"{rel}=' in script, rel
+def test_a_deploy_compares_every_host_config_where_it_is_installed() -> None:
+    hooks = DEPLOY.parent / "scripts" / "deploy_hooks.sh"
+    listed = subprocess.run(
+        ["bash", "-c", 'source "$1"; printf "%s\\n" "${HOST_CONFIGS[@]}"', "_", str(hooks)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    assert dict(entry.split("=", 1) for entry in listed) == HOST_CONFIGS
 
 
 def test_the_install_never_globs_inside_etc_processor() -> None:

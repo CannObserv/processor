@@ -96,6 +96,7 @@ class TestCounts:
             "deploy/processor.service",
             "deploy/processor-drift.timer",
             "scripts/deploy.sh",
+            "scripts/deploy_hooks.sh",
             "pyproject.toml",
             "uv.lock",
         ],

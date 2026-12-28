@@ -16,7 +16,7 @@ What the operator set up once, on `co-processor` and around it: grants and crede
 | SA `co-gcs-processor-writer`: `objectCreator` + `objectViewer` on `co-gcs-processor` (**no delete**), `objectViewer` on `co-gcs-blobs` | GCP | done 2026-10-02, [GCP provisioning](#gcp-provisioning) (spec §2) |
 | SA `co-gcs-processor-writer`: `objectViewer` on `co-gcs-replicator`, bucket level (the analysis copies `audio_features` reads, #197) | GCP | done 2026-12-19 (the operator, CannObserv/cli#1558). The boot preflight's listing, run as this identity, passed the same day. Not a deploy gate: without it, the boot preflight warns and a media read's 403 leaves its command pending (spec §4) |
 | SA key at `/etc/processor/co-gcs-processor-writer.json` (root 600 since #2; the unit's `LoadCredential=`) | this VM | done 2026-10-02; the writer's preflight reached both buckets |
-| User `processor` (system, no home, no sudo, not in `docker`); `/srv/processor` (`exedev`, 755); `/etc/processor` root-only | this VM | #2, [Install](#install-once-2s-stage-b) |
+| User `processor` (system, no home, no sudo, not in `docker`); `/srv/processor` (root, 755; `exedev`'s until #273); `/etc/processor` root-only | this VM | #2, [Install](#install-once-2s-stage-b) |
 | `docker.socket` disabled | this VM | done 2026-10-05 (operator, #2 gate 1); docker purged 2026-11-26, with its group (#143) |
 | Landlock ABI ≥ 6 | kernel | 6 on 2026-10-06 (6.12.93); [Containment](#containment) |
 | Tailnet `tag:processor` → `tag:status:9000` | tailnet policy | #35 gate 2, done 2026-10-07: `http://status:9000/health` answered `production` from `co-processor` at 14:03Z |
@@ -233,7 +233,7 @@ sudo install -d -m 700 /var/backups/processor/2
 sudo cp -a /etc/systemd/system/processor.service /etc/processor /var/backups/processor/2/
 sudo useradd --system --user-group --no-create-home --home-dir /nonexistent \
   --shell /usr/sbin/nologin processor
-sudo install -d -o exedev -g exedev -m 755 /srv/processor
+sudo install -d -o root -g root -m 755 /srv/processor        # #273; exedev's before
 sudo sed -i '/^GOOGLE_APPLICATION_CREDENTIALS=/d' /etc/processor/.env
 sudo chown -R root:root /etc/processor && sudo chmod 700 /etc/processor
 sudo chmod 600 /etc/processor/.env /etc/processor/co-gcs-processor-writer.json   # by name: a glob is expanded as exedev, and * skips .env

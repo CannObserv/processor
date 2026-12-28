@@ -371,6 +371,15 @@ on `co-processor`.
   `services:`. It pulls from `mirror.gcr.io`, then ECR Public. The engine and
   its version are unchanged.
 
+**Amended 2026-12-28 (the shared deploy core, processor#273):**
+- `scripts/deploy.sh` is the cohort's core (`deploying-releases`, version 3),
+  installed and never edited. What is Processor's is in
+  `scripts/deploy_hooks.sh` (Sections 2 and 7).
+- Releases are root's (Section 3).
+- Restarts back off, from 5 s up to every 60 s, under a cap of 10 starts in
+  300 s, which automatic restarts alone never reach. So a GCS outage still ends
+  in a restart, never in a stopped service (Section 2).
+
 ---
 
 ## Why a new service
@@ -459,7 +468,7 @@ processor-version pin on the command; no job API — the bus is the interface.
 | Dependencies | `co-core[extract,align]`, `co-core-aio[bus]`, `co-core-sync[gcs]`, all `==0.60.1` (Section 5; `align` since processor#197), from the private `co-pypi` Artifact Registry index (amended 2026-11-06, #121) |
 | CI | the index's token minted through WIF as `co-pypi-reader` (org var `GCP_WIF_PROVIDER`), as in the other cohort repos (amended 2026-11-06, #121) |
 | VM | exe.dev `co-processor`, 8 GB, default `exeuntu` image, tag `processor` |
-| Service | systemd unit `processor`: `MemoryMax` below VM RAM, `Restart=on-failure`, `OOMPolicy=continue` (Section 4). Runs as its own user `processor` (no sudo, not in `docker`, no home), from a read-only release at `/srv/processor/live` that `scripts/deploy.sh` builds from a commit on `origin/main` (amended 2026-10-06, #2: the cohort's release standard, broker#22 / status#9) |
+| Service | systemd unit `processor`: `MemoryMax` below VM RAM, `Restart=on-failure`, retried for ever with a backoff up to 60 s (amended 2026-12-28, #273), `OOMPolicy=continue` (Section 4). Runs as its own user `processor` (no sudo, not in `docker`, no home), from a read-only release at `/srv/processor/live` that `scripts/deploy.sh` builds from a commit on `origin/main` (amended 2026-10-06, #2: the cohort's release standard, broker#22 / status#9; 2026-12-28, #273: by its shared core) |
 | Env | `/etc/processor/.env` (root 600, read by systemd before it switches users), `CO_PROCESSOR_*` via pydantic-settings — never `os.getenv`. The GCS key reaches the service by `LoadCredential=` (amended 2026-10-06, #2) |
 | Tailnet | `tag:processor`; policy `tag:processor` → `tag:broker` on 6379, and → `tag:status` on 9000 (amended 2026-10-07, #35: the drift check; since 2026-10-08 also the liveness check-in, #39) |
 | Drift check | `processor-drift.timer` → `processor-drift.service`, hourly, as `processor`: `processor drift` asks GitHub (unauthenticated) whether live's `REVISION` lags `origin/main` in code that runs, and checks in to Status's monitor `co-processor-drift` at `http://status:9000`; `alert` once code has waited past 8 h, nothing when GitHub can't say. Apart from `processor run`: an outage of either costs only the check. Its key is a `LoadCredential=` from `/etc/processor/status-checkin.key`; it reads no `.env` (amended 2026-10-07, #35; CannObserv/status#24) |
@@ -667,7 +676,8 @@ connection. Now, in layers:
    `processor run`), so no same-uid process reads its environment, which
    holds the broker credential.
 3. **A dedicated user, `processor`**, owns nothing it runs: the release is
-   `exedev`'s and read-only, `/etc/processor` is root's, and the keys (GCS's,
+   root's and read-only (amended 2026-12-28, #273; `exedev`'s before),
+   `/etc/processor` is root's, and the keys (GCS's,
    and since #39 Status's) come through `LoadCredential=`. `ProtectHome=yes` and `ProtectSystem=strict`.
 
 What stays reachable from a compromised child: the kernel's other syscalls;
@@ -1318,16 +1328,15 @@ TDD, red first.
   uncontained control, and the whole corpus, `cases.json` plus `real/`, gives
   results identical to the in-process `extract`. The suite runs `required`
   where the kernel allows it, says which mode in its header, and never skips
-  on `co-processor`. `scripts/deploy.sh` runs end to end against a throwaway
-  root with stubs (`tests/test_deploy.py`).
+  on `co-processor`. The deploy's hooks run end to end through the shared core
+  against a throwaway root with stubs (`tests/deploy/`; amended 2026-12-28, #273).
 - **The drift check (amended 2026-10-07, #35).** Its verdicts come from
   GitHub's answer shapes through a fake `get` (`tests/test_drift.py`); the
   getter, the Status check-in (`tests/test_checkin.py`) and `processor drift`
   end to end run against local HTTP stubs, never GitHub or Status. A runtime
   lag past the grace sends `alert`, a docs-only one `ok`, a silent GitHub
-  nothing. `scripts/deploy.sh` installing every unit under `deploy/`, and
-  enabling a new timer once verified, has its own cases in
-  `tests/test_deploy.py`.
+  nothing. A new timer enabled only once the deploy verifies has its own cases
+  in `tests/deploy/`.
 - **The liveness check-in (amended 2026-10-08, #39).** The heartbeat's rules
   (fresh or stale, a refusal, an unreachable or hung Status, a tick that
   raises, cancel mid-check-in) run against local HTTP stubs and a socket that
@@ -1336,7 +1345,7 @@ TDD, red first.
   a wedged loop goes silent while the event loop keeps ticking
   (`tests/test_consumer.py`). `processor run` checking in end to end, and
   starting with liveness off on a missing key, is in `tests/test_main.py`. The
-  smoke run's credential fallback is in `tests/test_deploy.py`.
+  smoke run's credential fallback is in `tests/deploy/`.
 - **Integration.** A scratch Valkey with the real stream names, private to each
   test session on `co-processor` (amended 2026-12-24, #252);
   a test issuer `XADD`s real commands; assert facts, stored bytes, and `XINFO

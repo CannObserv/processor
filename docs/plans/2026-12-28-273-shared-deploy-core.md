@@ -1,7 +1,7 @@
 ---
 title: Adopt the shared deploy core (#273)
 date: 2026-12-28
-status: draft, for the owner's review; per #273, its restart-cap decision, and the corrections in comment 8139479206
+status: approved by the owner 2026-12-28; per #273, its restart-cap decision, and the corrections in comment 8139479206
 ---
 
 # The shared deploy core
@@ -75,7 +75,7 @@ Tests come first in each step.
 - **Rollbacks use today's hooks,** whichever build they return to, as our script did.
 - **Accepted from the issue:** host-config differences are printed but not journaled, and a changed timer that won't re-arm fails the deploy.
 
-## Questions for the owner
+## Decided by the owner, 2026-12-28
 
-1. **`post_build_check`:** the issue asks only for a test. I recommend the check too, because the test can't see what uv really built. OK to include?
-2. **The merge:** do you want it on Monday, before the freeze, if review is done by then? Otherwise it waits for Tuesday's patch record.
+1. **`post_build_check` is in.**
+2. **The merge and cutover are today,** before the freeze. The session still stops before the merge, and at each `sudo` step.

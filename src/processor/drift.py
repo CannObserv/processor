@@ -65,7 +65,9 @@ COMPARE_FILES_LIMIT = 300
 #: once. Everything else (docs, tests, CI, skills, the knobs, the other scripts)
 #: never runs. ``.skills/patching-hosts`` left with #113's check (#199).
 RUNTIME_DIRS = ("src/", "deploy/")
-RUNTIME_FILES = frozenset({"scripts/deploy.sh", "pyproject.toml", "uv.lock"})
+RUNTIME_FILES = frozenset(
+    {"scripts/deploy.sh", "scripts/deploy_hooks.sh", "pyproject.toml", "uv.lock"}
+)
 
 UNSTAMPED = "dev"
 

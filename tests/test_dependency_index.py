@@ -29,6 +29,7 @@ No network and no real key: file reads, and the wrapper run on a stub ``uv``.
 """
 
 import importlib.util
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -192,12 +193,16 @@ class TestTheSharedWrapperHere:
         assert calls == [{minter.USERNAME_VAR: "oauth2accesstoken", minter.PASSWORD_VAR: "fresh"}]
 
     def test_a_deploys_uv_settings_pass_both_allowlists(self, minter, tmp_path):
-        """``scripts/deploy.sh`` runs the wrapper in a release with these two set.
-        Dropped, UV_LINK_MODE's default hardlinks the release to uv's cache, and
-        its chmod reaches every dev venv (CR 11). A secret beside them is dropped.
+        """The deploy runs the wrapper in a release with these two set. Dropped,
+        UV_NO_EDITABLE's default puts the release's ``src/`` on ``sys.path``, and so
+        in the child's allowlist (#273). A secret beside them is dropped.
         Two filters: the shell's, then the minter's for the uv it execs."""
-        deploy = (REPO / "scripts" / "deploy.sh").read_text()
-        assert "UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never bash" in deploy
+        core = (REPO / "scripts" / "deploy.sh").read_text()
+        assert "UV_PYTHON_DOWNLOADS=never \\\n" in core
+        # Never uv's default, a hardlink: the release would share the cache's inodes (CR 11).
+        assert "--link-mode copy" in core
+        hooks = (REPO / "scripts" / "deploy_hooks.sh").read_text()
+        assert re.search(r"^export UV_NO_EDITABLE=1$", hooks, re.M)
         stubs, release = tmp_path / "bin", tmp_path / "release"
         stubs.mkdir()
         release.mkdir()
@@ -206,7 +211,7 @@ class TestTheSharedWrapperHere:
         (stubs / "uv").chmod(0o755)
         given = {
             "PATH": f"{stubs}:/usr/bin:/bin",
-            "UV_LINK_MODE": "copy",
+            "UV_NO_EDITABLE": "1",
             "UV_PYTHON_DOWNLOADS": "never",
             "GH_TOKEN": "not-for-uv",
         }
@@ -222,7 +227,7 @@ class TestTheSharedWrapperHere:
         assert cwd == str(release)
         assert argv.startswith(f"run --project {REPO} --frozen --only-group co-pypi python ")
         assert argv.endswith(" uv sync --locked")
-        assert {"UV_LINK_MODE=copy", "UV_PYTHON_DOWNLOADS=never"} <= set(environ)
+        assert {"UV_NO_EDITABLE=1", "UV_PYTHON_DOWNLOADS=never"} <= set(environ)
         assert not [line for line in environ if line.startswith("GH_TOKEN=")]
         kept = {k: v for k, v in given.items() if k != "GH_TOKEN"}
         assert minter.child_environment(given) == kept

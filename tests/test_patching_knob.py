@@ -251,11 +251,13 @@ def test_the_language_read_finds_the_live_lock() -> None:
     lockfile drops the tree, and the class still reads complete. So every unit runs
     from the link ``scripts/deploy.sh`` switches, and the ``owner`` line labels that
     tree ``self``, which points the record at this repo's lock audit."""
-    deploy_sh = (ROOT / "scripts" / "deploy.sh").read_text()
-    root = re.search(r'^ROOT="\$\{PROCESSOR_DEPLOY_ROOT:-(/[^}]+)\}"$', deploy_sh, re.M)
-    assert root, "deploy.sh's ROOT default not found"
-    assert re.search(r'^link="\$ROOT/live"$', deploy_sh, re.M), "deploy.sh's live link moved"
-    live = f"{root[1]}/live"
+    core = (ROOT / "scripts" / "deploy.sh").read_text()
+    hooks = (ROOT / "scripts" / "deploy_hooks.sh").read_text()
+    assert 'ROOT="$(knob ROOT "/srv/$PROJECT")"' in core, "the core's ROOT default moved"
+    assert '"$ROOT"/live) echo live ;;' in core, "the core's live link moved"
+    project = re.search(r"^PROJECT=(\S+)$", hooks, re.M)
+    assert project, "deploy_hooks.sh names no PROJECT"
+    live = f"/srv/{project[1]}/live"
 
     units = sorted((ROOT / "deploy").glob("*.service"))
     dirs = {
