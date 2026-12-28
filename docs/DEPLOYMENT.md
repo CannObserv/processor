@@ -79,7 +79,8 @@ Then the host configs under `deploy/` (`HOST_CONFIGS`: tailscaled's drop-in, [NE
 
 **Interrupted** (INT, TERM or HUP: Ctrl-C, or an agent's tool call timing out), the deploy says where it stopped once the step in progress ends:
 - before the switch: `nothing switched`, exit 1, nothing journaled;
-- after it: `interrupted on <build> <stage>: live -> <link>, unverified`, journaled, exit 4. **Don't just deploy again:** `scripts/deploy.sh --verify <build>`, or deploy the build it should run. A new timer may be left disabled, which no later deploy enables: `systemctl list-timers 'processor*'`.
+- after it: `interrupted on <build> <stage>: live -> <link>, unverified`, journaled, exit 4. **Don't just deploy again:** `scripts/deploy.sh --verify <build>`, or deploy the build it should run.
+- while pruning, after the verify: a note, exit 0, nothing journaled. A new timer cut off before its enable stays disabled, and no later deploy enables it: `sudo systemctl enable --now <timer>`.
 
 A signal to the script alone, not its process group, waits for the step in hand: up to `TimeoutStopSec=240` in a restart.
 
