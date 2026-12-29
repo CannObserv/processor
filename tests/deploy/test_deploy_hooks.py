@@ -355,9 +355,10 @@ class TestTheSmokeRun:
         assert run.endswith("scripts/smoke_scratch_bus.py")
 
     def test_it_never_reads_the_cores_unit_list(self, harness):
-        """The core calls verify in a loop that reads the units from stdin. Before core
-        version 4 ``systemd-run --pipe`` was handed it, and the units after ours were
-        lost. Ours sorts last today, so the order is reversed here."""
+        """The core calls verify in a loop that reads the units from stdin, which
+        ``systemd-run --pipe`` would hand on, and the units after ours would be lost.
+        Ours sorts last today, so the order is reversed here. From version 4 the core
+        guards it too, so this passes with either guard."""
         harness.stub("sort", '#!/usr/bin/env bash\nexec /usr/bin/sort -r "$@"\n')
         result = harness.deploy()
         assert result.returncode == 0, result.stdout + result.stderr

@@ -127,8 +127,8 @@ verify() { # <unit> <want>
   # runs: its user, environment, credentials (with their SetCredential= fallbacks:
   # #39 CR 1) and sandboxing, read from <want>'s own unit. systemd-run does not
   # expand %d, so the credentials directory is spelled out. /dev/null: the core calls
-  # this in a loop that reads its units from stdin, and before its version 4 --pipe
-  # was handed them.
+  # this in a loop that reads its units from stdin, which --pipe would hand on. From
+  # version 4 the core empties a hook's stdin too.
   smoke() {
     local key value out props=()
     while IFS='=' read -r key value; do
