@@ -5,13 +5,18 @@ numbers kept. GitHub's answers are built here in the shapes its REST API returns
 the compare (``status``, ``total_commits``, ``commits``, ``files``) and the CI
 workflow's runs. The verdicts are tested on those through a fake ``get``; the
 getter that asks GitHub, and ``processor drift`` end to end, against local HTTP
-stubs (``tests/conftest.py``), never the network.
+stubs (``tests/conftest.py``), never the network. The host half (#284) reads a deploy
+root of its own, never ``/srv/processor``: these tests run on that host too, and a
+lock taken there can refuse a real deploy.
 """
 
+import fcntl
 import json
 import logging
 import os
 import re
+from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +34,7 @@ from processor.drift import (
     Push,
     Verdict,
     assess,
+    check_host,
     counts,
     diff_counts,
     first_look,
@@ -39,6 +45,7 @@ from processor.drift import (
 
 NOW = datetime(2026, 10, 2, 22, 0, tzinfo=UTC)
 LIVE = "deff23b0c287"
+OLD_BUILD = "feb1bd784db3"
 
 
 def sha(n: int) -> str:
@@ -229,7 +236,7 @@ class TestVerdict:
     @pytest.mark.parametrize(
         ("kind", "status"),
         [("ok", "ok"), ("lag", "alert"), ("off_main", "alert"), ("unstamped", "alert"),
-         ("test", "alert"), ("silent", None)],
+         ("unproved", "alert"), ("test", "alert"), ("silent", None)],
     )  # fmt: skip
     def test_the_check_in_each_kind_sends(self, kind, status):
         assert Verdict(kind, "b", LIVE).status == status
@@ -244,7 +251,7 @@ class TestVerdict:
             "clock": "",
         }
 
-    @pytest.mark.parametrize("kind", ["lag", "off_main", "unstamped", "test"])
+    @pytest.mark.parametrize("kind", ["lag", "off_main", "unstamped", "unproved", "test"])
     def test_every_alert_s_fault_is_its_kind(self, kind):
         """The one value co-status compares: a change of fault reports at once (status#28)."""
         assert Verdict(kind, "b", LIVE).metadata() == {"fault": kind}
@@ -807,6 +814,138 @@ CHECKIN = f"/api/v1/monitors/{MONITOR}/checkin"
 ACCEPTED = {"monitor_id": MONITOR, "state": "ok"}
 
 
+class DeployRoot:
+    """A ``/srv/processor`` of the test's own: ``live`` on ``LIVE``, and its mark."""
+
+    #: When :meth:`mark` says the mark was made.
+    SINCE = datetime(2026, 12, 30, 0, 5, tzinfo=UTC)
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        path.mkdir()
+        (path / "live").symlink_to(f"releases/{LIVE}")
+
+    def mark(self, proved: str = f"releases/{OLD_BUILD}") -> None:
+        """As the core's ``mark_unproved`` leaves it: a link nothing need answer to."""
+        link = self.path / "live.unproved"
+        link.symlink_to(proved)
+        at = self.SINCE.timestamp()
+        os.utime(link, (at, at), follow_symlinks=False)
+
+    def switch(self, build: str) -> None:
+        (self.path / "live").unlink()
+        (self.path / "live").symlink_to(f"releases/{build}")
+
+    @contextmanager
+    def deploying(self):
+        """The deploy's own lock on the root, held (``scripts/deploy.sh``'s ``flock -n 9``)."""
+        fd = os.open(self.path, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+        finally:
+            os.close(fd)
+
+
+@pytest.fixture
+def root(tmp_path) -> DeployRoot:
+    return DeployRoot(tmp_path / "srv")
+
+
+OK = Verdict("ok", f"live {LIVE} is main", LIVE, LIVE)
+VERIFY = f"scripts/deploy.sh --verify {LIVE}"
+
+
+class TestCheckHost:
+    """A deploy that left ``live.unproved`` behind (#284), read under the deploy's lock."""
+
+    def test_no_mark_leaves_the_verdict_alone(self, root):
+        assert check_host(OK, root.path) == replace(OK, host="proved")
+
+    def test_a_mark_alerts_with_the_command_that_clears_it(self, root):
+        root.mark()
+        verdict = check_host(OK, root.path)
+        assert (verdict.kind, verdict.status, verdict.host) == ("unproved", "alert", "unproved")
+        assert f"live {LIVE} is unproved since 2026-12-30T00:05:00Z" in verdict.body
+        assert f"last proved: {OLD_BUILD}" in verdict.body
+        assert VERIFY in verdict.body
+        assert OK.body in verdict.body, "GitHub's half is still said"
+
+    def test_a_mark_that_names_no_build(self, root):
+        """A first deploy's: there was no build to name."""
+        root.mark("none")
+        verdict = check_host(OK, root.path)
+        assert verdict.kind == "unproved"
+        assert "last proved: none" in verdict.body
+
+    def test_a_running_deploy_s_mark_never_alerts(self, root):
+        root.mark()
+        with root.deploying():
+            verdict = check_host(OK, root.path)
+        assert verdict == replace(OK, host="not read: a deploy holds the lock")
+
+    def test_the_lock_is_let_go(self, root):
+        root.mark()
+        check_host(OK, root.path)
+        with root.deploying():
+            pass
+
+    def test_it_only_reads_the_mark(self, root):
+        root.mark()
+        check_host(OK, root.path)
+        assert os.readlink(root.path / "live.unproved") == f"releases/{OLD_BUILD}"
+
+    def test_a_silent_github_does_not_hide_it(self, root):
+        root.mark()
+        verdict = check_host(Verdict("silent", "GitHub did not answer: 403", LIVE), root.path)
+        assert (verdict.kind, verdict.status) == ("unproved", "alert")
+        assert VERIFY in verdict.body and "GitHub did not answer: 403" in verdict.body
+
+    def test_it_outranks_a_lag_and_names_both(self, root):
+        root.mark()
+        lag = Verdict("lag", "3 commits ahead", LIVE, "abc", clock="measured")
+        verdict = check_host(lag, root.path)
+        assert verdict.kind == "unproved"
+        assert verdict.body.index(VERIFY) < verdict.body.index("3 commits ahead")
+        assert (verdict.main, verdict.clock) == ("abc", "measured")
+
+    @pytest.mark.parametrize("kind", ["off_main", "unstamped"])
+    def test_a_live_that_is_no_build_of_main_outranks_it(self, root, kind):
+        """The deploy refuses to verify a commit that is not on main, so the body never
+        names that command."""
+        root.mark()
+        verdict = check_host(Verdict(kind, "live is wrong", LIVE), root.path)
+        assert verdict.kind == kind
+        assert verdict.body.startswith("live is wrong")
+        assert "is unproved since" in verdict.body
+        assert "--verify" not in verdict.body
+
+    def test_the_command_names_what_live_names_now(self, root):
+        """A deploy can end after the check started: ``--verify`` with the check's own
+        build would switch back to it."""
+        root.switch("0123456789ab")
+        root.mark()
+        body = check_host(OK, root.path).body
+        assert "scripts/deploy.sh --verify 0123456789ab" in body
+        assert VERIFY not in body
+
+    def test_a_missing_live_falls_back_to_the_check_s_own_build(self, root):
+        (root.path / "live").unlink()
+        root.mark()
+        assert VERIFY in check_host(OK, root.path).body
+
+    def test_a_host_that_cannot_be_read_is_never_ok(self, tmp_path):
+        verdict = check_host(OK, tmp_path / "nowhere")
+        assert (verdict.kind, verdict.status) == ("silent", None)
+        assert verdict.host.startswith("not read: FileNotFoundError")
+        assert verdict.host in verdict.body
+
+    def test_a_host_that_cannot_be_read_hides_no_alert(self, tmp_path):
+        verdict = check_host(Verdict("lag", "3 commits ahead", LIVE), tmp_path / "nowhere")
+        assert verdict.kind == "lag"
+        assert "3 commits ahead" in verdict.body and "not read" in verdict.body
+
+
 class World:
     """GitHub and Status as local stubs; a release whose REVISION is ``LIVE``."""
 
@@ -815,6 +954,7 @@ class World:
         venv = tmp / "release" / ".venv"
         venv.mkdir(parents=True)
         (tmp / "release" / "REVISION").write_text(f"{LIVE}\n")
+        self.root = DeployRoot(tmp / "srv")
         self.credentials = tmp / "credentials"
         self.credentials.mkdir()
         (self.credentials / "status-checkin-key").write_text(f"{KEY}\n")
@@ -822,6 +962,7 @@ class World:
         monkeypatch.setattr(drift, "GITHUB_API", github.url)
         monkeypatch.setenv("CO_PROCESSOR_STATUS_URL", status.url)
         monkeypatch.setenv("CO_PROCESSOR_DRIFT_MONITOR_ID", MONITOR)
+        monkeypatch.setenv("CO_PROCESSOR_DEPLOY_ROOT", str(self.root.path))
         monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(self.credentials))
         monkeypatch.delenv("CO_PROCESSOR_BUS_URL", raising=False)
         status.route("POST", CHECKIN, 202, ACCEPTED)
@@ -901,6 +1042,42 @@ class TestTheCommand:
         assert request["headers"]["X-API-Key"] == KEY
         assert KEY not in request["body"].decode()
         assert KEY not in capsys.readouterr().err
+
+    def test_a_mark_left_behind_alerts(self, world, capsys):
+        world.lag(hours=1)
+        world.root.mark()
+        assert main(["drift"]) == 0
+        (checkin,) = world.checkins()
+        assert checkin["status"] == "alert"
+        assert checkin["metadata"] == {"fault": "unproved"}
+        assert set(checkin["variables"]) == {"kind", "live", "main", "body", "clock"}
+        assert VERIFY in checkin["variables"]["body"]
+        record = outcome(capsys)
+        assert (record["level"], record["kind"], record["host"]) == (
+            "WARNING", "unproved", "unproved",
+        )  # fmt: skip
+
+    def test_a_mark_alerts_while_github_is_silent(self, world):
+        world.github.route("GET", f"/compare/{LIVE}...main", 403, {"message": "rate limited"})
+        world.root.mark()
+        assert main(["drift"]) == 0
+        assert world.checkins()[0]["variables"]["kind"] == "unproved"
+
+    def test_a_look_skipped_for_a_deploy_is_in_the_record(self, world, capsys):
+        """Else it reads the same as no mark."""
+        world.lag(hours=1)
+        world.root.mark()
+        with world.root.deploying():
+            assert main(["drift"]) == 0
+        assert world.checkins()[0]["status"] == "ok"
+        assert outcome(capsys)["host"] == "not read: a deploy holds the lock"
+
+    def test_a_host_never_read_sends_nothing(self, world, monkeypatch, capsys):
+        world.lag(hours=1)
+        monkeypatch.setenv("CO_PROCESSOR_DEPLOY_ROOT", str(world.root.path / "nowhere"))
+        assert main(["drift"]) == 1
+        assert world.status.requests == []
+        assert outcome(capsys)["host"].startswith("not read: FileNotFoundError")
 
     def test_github_silent_sends_nothing_and_fails(self, world, capsys):
         """Never a false ok: silence, which Status's grace turns into missing (trap 3)."""

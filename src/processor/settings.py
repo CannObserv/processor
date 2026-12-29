@@ -112,7 +112,8 @@ class Settings(StatusSettings):
 
 
 class DriftSettings(StatusSettings):
-    """``processor drift``'s knobs (#35): Status, the monitor, the credentials directory.
+    """``processor drift``'s knobs (#35): Status, the monitor, the credentials directory,
+    the deploy root.
 
     Apart from :class:`Settings`, so the drift unit never needs the broker credential.
     """
@@ -120,3 +121,6 @@ class DriftSettings(StatusSettings):
     # co-processor-drift's id (CannObserv/status#24), set in
     # deploy/processor-drift.service.
     drift_monitor_id: str = Field(default="", pattern=_MONITOR_ID)
+    # Where scripts/deploy.sh keeps live and live.unproved (#284). Not derived from the
+    # interpreter's path, which names a release. Tests point it elsewhere.
+    deploy_root: Path = Path("/srv/processor")

@@ -1,4 +1,4 @@
-"""Does live lag origin/main in code that runs? The drift check (#35).
+"""Does live lag origin/main in code that runs, and is it proved? The drift check (#35).
 
 Since #2, a merge changes nothing that runs until ``scripts/deploy.sh``, and
 nothing else reports a merge that was never deployed. ``processor drift``, hourly
@@ -11,8 +11,13 @@ monitor (:mod:`processor.checkin`; CannObserv/status#24):
 - **alert** once code has waited longer than that since the push that brought
   it, naming ``main``'s CI result (#34's gate refuses a red one); and at once
   when live is not on ``main``, or is unstamped;
-- **nothing** when GitHub cannot say. A long outage goes silent, and the
-  monitor's grace turns that into ``missing``: never a false ok.
+- **alert** at once, too, while a deploy has left ``live.unproved`` behind
+  (:func:`check_host`, #284), GitHub silent or not;
+- **nothing** when GitHub cannot say, or the host cannot be read. A long outage goes
+  silent, and the monitor's grace turns that into ``missing``: never a false ok.
+
+One check-in carries one kind, the first of ``unstamped``, ``off_main``, ``unproved``,
+``lag`` that applies. The body names the mark whichever it is.
 
 Ported from CannObserv/status's ``src/core/drift.py`` (status#12), its CR
 numbers kept. Where it differs: what runs is an allowlist, the verdict is a
@@ -28,15 +33,21 @@ commit compared (:func:`bumps`): 2 for one bump, :data:`WALK_LIMIT` + 2 at most.
 Past the walk limit the clock is a bound: the body says "or later", and the
 variable ``clock`` (:data:`Clock`) says how the clock's push was found (#210,
 upstream drift version 3).
+
+The look at the host is the shared check's (gregoryfoster/skills#925, drift version
+5), ported: read under the deploy's own lock, so there is no grace to wait out.
 """
 
+import fcntl
 import functools
 import logging
+import os
 import re
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 
 import requests
@@ -112,7 +123,7 @@ BUMP = re.compile(r"^-Subproject commit ([0-9a-f]{40})\n\+Subproject commit ([0-
 UNSTAMPED = "dev"
 
 #: ``silent`` sends no check-in; ``ok`` sends ``ok``; every other kind an ``alert``.
-Kind = Literal["ok", "lag", "off_main", "unstamped", "test", "silent"]
+Kind = Literal["ok", "lag", "off_main", "unstamped", "unproved", "test", "silent"]
 Get = Callable[[str], Mapping]
 #: Whether a compare's entry for :data:`SKILLS` changes what runs (:func:`bumps`).
 Bumped = Callable[[Mapping], bool]
@@ -133,6 +144,9 @@ class Verdict:
     main: str = "unknown"
     #: How the clock's push was found, so a template need not parse the body (#210).
     clock: Clock = ""
+    #: What the look at the host found (:func:`check_host`), for the log record alone;
+    #: ``""``, no look.
+    host: str = ""
 
     @property
     def status(self) -> Literal["ok", "alert"] | None:
@@ -416,6 +430,79 @@ def github(api: str | None = None) -> Get:
         return answer
 
     return get
+
+
+@dataclass(frozen=True)
+class Mark:
+    """``live.unproved``: the last switch of ``live`` was never proved (#280)."""
+
+    #: What ``live`` names now; ``""``, no link.
+    build: str
+    #: The last build proved there, or ``none``. Its release may be pruned.
+    proved: str
+    since: datetime
+
+
+def read_mark(root: Path) -> Mark | None:
+    """The mark in the deploy root, read under a shared hold on the deploy's lock.
+
+    ``scripts/deploy.sh`` holds ``flock`` on *root* itself for its whole run, and marks
+    every switch until it verifies. Free lock and mark: a deploy left it. Held for the
+    read alone, since a deploy that starts then is refused as "another deploy is running".
+
+    Raises :class:`BlockingIOError` while a deploy holds the lock, and any other
+    :class:`OSError` when the host cannot be read.
+    """
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        mark = root / "live.unproved"
+        try:
+            since = datetime.fromtimestamp(mark.lstat().st_mtime, UTC)
+        except FileNotFoundError:
+            return None
+        return Mark(_link_name(root / "live"), _link_name(mark), since)
+    finally:
+        os.close(fd)
+
+
+def _link_name(link: Path) -> str:
+    """The last part of what *link* names, never followed; ``""`` with no link there."""
+    try:
+        return os.path.basename(os.readlink(link))
+    except FileNotFoundError:
+        return ""
+
+
+def check_host(verdict: Verdict, root: Path) -> Verdict:
+    """GitHub's *verdict* with the host's: a mark left in *root* is an alert (#284).
+
+    The command names the build ``live`` names now, not the check's own: a deploy may
+    have ended since the check started, and ``--verify`` with the old build would switch
+    back to it. With live off ``main``, or unstamped, there is no such command: the
+    deploy refuses to verify a commit that is not on ``main``.
+    """
+    try:
+        mark = read_mark(root)
+    except BlockingIOError:
+        return replace(verdict, host="not read: a deploy holds the lock")
+    except OSError as exc:
+        host = f"not read: {type(exc).__name__}: {exc}"
+        kind = "silent" if verdict.kind == "ok" else verdict.kind
+        return replace(verdict, kind=kind, body=f"{verdict.body}. The host: {host}", host=host)
+    if mark is None:
+        return replace(verdict, host="proved")
+    build = mark.build or verdict.live
+    found = (
+        f"live {build} is unproved since {_stamp(mark.since)} (last proved: {mark.proved}), "
+        "so processor may be down, or on another build"
+    )
+    if verdict.kind in ("unstamped", "off_main"):
+        return replace(verdict, body=f"{verdict.body}. Also, {found}", host="unproved")
+    remedy = f"scripts/deploy.sh --verify {build} restarts and proves it"
+    return replace(
+        verdict, kind="unproved", body=f"{found}: {remedy}. {verdict.body}", host="unproved"
+    )
 
 
 def deliberate_alert(live: str) -> Verdict:

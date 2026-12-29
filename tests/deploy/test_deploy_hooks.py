@@ -30,10 +30,13 @@ import importlib.util
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
+
+from processor import drift
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -412,6 +415,35 @@ class TestWhatRunsAfterwards:
         assert verdict(harness, new) in journaled(harness)
         assert (harness.state / f"{SERVICE}.pid").read_text() != old_pid
         assert harness.target("live.unproved") is None
+
+    def test_the_drift_check_reads_the_mark_the_core_leaves(self, harness):
+        """``processor.drift`` against the core's own mark and lock (#284): a core that
+        moves either fails here."""
+        old = deployed(harness)
+        new = harness.build(harness.push())
+        ok = drift.Verdict("ok", "live is main", new)
+        assert harness.deploy("--no-restart").returncode == 0
+        verdict_ = drift.check_host(ok, harness.root)
+        assert verdict_.kind == "unproved"
+        assert f"last proved: {old}" in verdict_.body
+        assert f"scripts/deploy.sh --verify {new}" in verdict_.body
+
+        # The same look, taken from inside the deploy that proves it.
+        seen = harness.tmp / "seen"
+        look = (
+            "import sys; from pathlib import Path; from processor import drift; "
+            "print(drift.check_host(drift.Verdict('ok', '', ''), Path(sys.argv[1])).host)"
+        )
+        harness.stub(
+            "systemd-run",
+            SYSTEMD_RUN.replace(
+                "\n", f"\n'{sys.executable}' -c \"{look}\" '{harness.root}' >'{seen}'\n", 1
+            ),
+        )
+        result = harness.deploy("--verify", new)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert seen.read_text() == "not read: a deploy holds the lock\n"
+        assert drift.check_host(ok, harness.root).host == "proved"
 
     def test_a_redeploy_says_when_the_service_is_down(self, harness):
         build = deployed(harness)

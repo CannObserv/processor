@@ -192,3 +192,5 @@ class TestLiveness:
         s = DriftSettings()
         assert (s.status_url, s.credentials_directory) == ("http://status:9000", tmp_path)
         assert not hasattr(s, "bus_url") and not hasattr(s, "live_monitor_id")
+        # Where scripts/deploy.sh leaves live and live.unproved (#284).
+        assert s.deploy_root == Path("/srv/processor")
