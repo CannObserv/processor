@@ -53,7 +53,7 @@ scripts/deploy.sh --verify <build>       # restart and prove the build live alre
 journalctl -t processor-deploy -n 20     # "live -> <build> …", "processor runs <build>: …", "live is on <build>"
 ```
 
-**The journal holds the verdict** (`-t processor-deploy`, #93). **The proof is our hook's line,** `processor runs <build>: pid <N> logged starting (child_containment required), then consuming; the smoke run passed`. The core's `live is on <build>` alone proves nothing: a redeploy of a build already proved restarts nothing, and says it too. `processor is NOT running <build>` then follows if another build runs, or none (`post_verify`). A `live -> <build>` with no proof after it was never verified: a rollback (`live rolled back after <build> failed` / `… NOT answering`), an interrupt (below), or a SIGKILL, which leaves nothing.
+**The journal holds the verdict** (`-t processor-deploy`, #93). **The proof is our hook's line,** `processor runs <build>: pid <N> logged starting (child_containment required), then consuming; the smoke run passed`. The core's `live is on <build>` alone proves nothing: a redeploy of a build already proved restarts nothing, and says it too. `processor is NOT running <build>` then follows if another build runs, or none (`post_verify`). A `live -> <build>` with no proof after it was never verified: a rollback (`live rolled back after <build> failed` / `… NOT answering`), an interrupt (below), or a SIGKILL, which journals nothing.
 
 A merge that changes nothing under `src/`, `deploy/`, `scripts/deploy.sh`, `scripts/deploy_hooks.sh`, `pyproject.toml`, `uv.lock` or `.skills/patching-hosts`, with no skills bump that changes what root's patching units run, needs no deploy. That list is `RUNTIME_*` and `UNIT_FILES` in `src/processor/drift.py`. After a bump, the next drift check says `none that runs`, or starts the clock (MONITORING.md § The drift check).
 
@@ -83,7 +83,7 @@ Then the host configs under `deploy/` (`HOST_CONFIGS`: tailscaled's drop-in, [NE
 - after it: `interrupted on <build> <stage>: live -> <link>, unverified`, journaled, exit 4. Run `scripts/deploy.sh --verify <build>`, which it names, or deploy the build it should run.
 - while pruning, after the verify: a note, exit 0, nothing journaled. A new timer cut off before its enable stays disabled, and no later deploy enables it: `sudo systemctl enable --now <timer>`.
 
-**`/srv/processor/live.unproved`** (#280) links to the last build proved, or `none`. The deploy makes it before the switch, and removes it once `live` verifies. An interrupt, an exit 4 or `--no-restart` leaves it. The next deploy then restarts and proves `processor`, even on the build `live` names. If that fails, it goes back to the build proved last, or, across a changed unit, exits 4 and names it. Never remove it by hand: `--verify <build>` does.
+**`/srv/processor/live.unproved`** (#280) links to the last build proved, or `none`. The deploy makes it before the switch, and removes it once `live` verifies. An interrupt, a SIGKILL, an exit 4 or `--no-restart` leaves it. The next deploy then restarts and proves `processor`, even on the build `live` names. If that fails, it goes back to the build proved last, or, across a changed unit, exits 4 and names it. Never remove it by hand: `--verify <build>` does.
 
 A signal to the script alone, not its process group, waits for the step in hand: up to `TimeoutStopSec=240` in a restart.
 
