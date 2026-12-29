@@ -311,12 +311,11 @@ def test_the_engine_starts_before_either_suite_whatever_the_trigger(ci: dict) ->
         assert steps.index(engine) < steps.index(_step_running(job, command))
 
 
-def test_a_job_that_doesnt_pass_prints_the_engines_log(ci: dict) -> None:
+def test_a_failed_timed_out_or_cancelled_job_prints_the_engines_log(ci: dict) -> None:
     """``services:`` printed it when the job ended; a step's container doesn't. Not
-    ``failure()``: GitHub cancels a job that reaches ``timeout-minutes``, and
-    ``failure()`` is false in a cancelled one, so a job stuck on the engine said nothing
-    (#278). Only once the engine came up: ci_service.sh prints the log of one that
-    didn't."""
+    ``failure()``, which is false in a cancelled job: one that reached
+    ``timeout-minutes``, or a PR's run that a push superseded (#278). Only once the
+    engine came up: ci_service.sh prints the log of one that didn't."""
     job = ci["jobs"]["test"]
     last = _steps(job)[-1]
     assert last["run"] == "docker logs redis"
