@@ -6,13 +6,13 @@ What checks in to Status, and the host's resources: the drift check, liveness, t
 
 | Thing | Value |
 |---|---|
-| Drift check | `processor-drift.timer`, hourly: does live lag `origin/main` in code that runs (`processor.drift.RUNTIME_*`)? Checks in to Status's `co-processor-drift` (`http://status:9000`, status#24); `alert` past 8 h. [§ below](#the-drift-check) (#35) |
+| Drift check | `processor-drift.timer`, hourly: does live lag `origin/main` in code that runs (`processor.drift.RUNTIME_*`)? Checks in to Status's `co-processor-drift` (`http://status:9000`, status#24); `alert` past 8 h, and at once on a deploy left unproved. [§ below](#the-drift-check) (#35, #284) |
 | Liveness | `processor run` checks in `ok` to Status's `co-processor-live` every 5 min, only while the consume loop progressed within 605 s; silence past the 900 s grace pages. Daemon thread, 10 s bound: Status never touches consumption. [§ below](#liveness) (#39) |
 | Disk GC | Provisioner's GC and headroom sensor (`maintaining-host-disk`): a daily prune of tooling under `/home/exedev`, and a check-in to Status's `co-processor-disk-headroom` every 10 min (85% / 80%). Config [deploy/disk-gc/disk-gc.conf](../deploy/disk-gc/disk-gc.conf); patch runs read its line as a floor. [§ below](#disk-gc) (#82) |
 
 ## The drift check
 
-**Live lagging `origin/main` in code that runs alerts through Status** (#35, ported from status#12). `processor-drift.timer` starts `processor-drift.service` 5 min after boot, then hourly. It runs `/srv/processor/live/.venv/bin/processor drift` as `processor`: it asks GitHub how far live's `REVISION` is behind `main`, then checks in once to Status's monitor `co-processor-drift` (tenant `co-processor`, CannObserv/status#24) at `http://status:9000`. The rules are in `src/processor/drift.py`.
+**Live lagging `origin/main` in code that runs alerts through Status** (#35, ported from status#12). `processor-drift.timer` starts `processor-drift.service` 5 min after boot, then hourly. It runs `/srv/processor/live/.venv/bin/processor drift` as `processor`: it asks GitHub how far live's `REVISION` is behind `main`, reads the deploy's mark on this host (#284), then checks in once to Status's monitor `co-processor-drift` (tenant `co-processor`, CannObserv/status#24) at `http://status:9000`. The rules are in `src/processor/drift.py`.
 
 | Live | Check-in (`kind`) | What to do |
 |---|---|---|
@@ -20,30 +20,36 @@ What checks in to Status, and the host's resources: the drift check, liveness, t
 | behind in code for more than 8 h | `alert` (`lag`), every hour until deployed. It names `main`'s CI result | `scripts/deploy.sh`. If `main`'s CI isn't green, DEPLOYMENT.md § The CI gate refuses: fix `main` first |
 | not on `main`: diverged, or GitHub doesn't know live's commit (a rewritten `main`) | `alert` (`off_main`) | deploy a commit on `main`; `journalctl -t processor-deploy` says how live got there |
 | unstamped: the release has no `REVISION` | `alert` (`unstamped`) | `live` names something that isn't a finished release: deploy |
+| unproved: a deploy left `/srv/processor/live.unproved` ([DEPLOYMENT.md § Deploy a change](DEPLOYMENT.md#deploy-a-change-scriptsdeploysh)), so `processor` may be down, or on another build | `alert` (`unproved`), every hour until proved, even while GitHub is silent. It names the build, the last one proved, and since when | the command it gives: `scripts/deploy.sh --verify <build>`. Or deploy the build that should run |
 | GitHub can't answer: a rate limit, a 5xx, a timeout, a wrong-shaped answer | none; the run exits 1 | nothing. The monitor's grace absorbs one missed run |
+| this host can't be read (`host` below says why) | none in place of an `ok`, and the run exits 1; an alert still goes, and says so | fix what `host` names: until then the monitor goes `missing` |
 
 - **Each `alert` names its kind as `metadata.fault`** (#58; status#28, the contract of `co-archiver-drift` and `co-broker-drift`); an `ok` sends no `metadata`. Status groups a run of alerts into one fault by it, so a change of kind (`lag` → `off_main`, say) reports at once, not at the next daily reminder.
+- **One kind per check-in:** the first of `unstamped`, `off_main`, `unproved`, `lag`. The body names the mark whichever it is. Off `main` or unstamped, it leaves the `--verify` command out, because the deploy refuses a commit that isn't on `main`.
+- **A running deploy never raises `unproved`** (#284). The deploy holds a lock on `/srv/processor` for its whole run. The check takes the same lock, shared and without waiting, for the milliseconds it reads the mark, and skips the host for that run when a deploy has it. So there is no grace. Two costs:
+  - after a `--no-restart`, an hourly run before its `--verify` sends one notice;
+  - a deploy that starts in those milliseconds is refused as "another deploy is running": run it again.
 - **What runs:** `src/`, `deploy/`, `scripts/deploy.sh`, `scripts/deploy_hooks.sh`, `pyproject.toml`, `uv.lock`, `.skills/patching-hosts`. A rename counts by either name. **A skills bump counts when it changes a file root's patching units run** (`UNIT_FILES`, #272), told by the two commits' trees in `gregoryfoster/skills`; one that can't be read counts. Docs, tests, CI, other skills and the other scripts never count, however old.
 - **The check is itself runtime:** it lives in `src/` and its units in `deploy/`. A change to it needs a deploy, and lags like any other.
 - **The clock** starts at the push, from its CI run's `created_at`, never the commit date. Within the grace, the body names the oldest push since live, which may be docs only. Past 8 compares (`WALK_LIMIT`), the clock starts at the first push left unchecked: the earliest the code can have come, so the body says "or later … walk limit 8 reached" (#210). The variable and record field `clock` says how the push was found: `measured`, `within_grace`, `walk_limit`, or `""` for a verdict with no clock (in sync, behind in docs only, off `main`, unstamped, the test alert).
 - **GitHub's budget:** unauthenticated, 60 requests an hour per address, shared with DEPLOYMENT.md § The CI gate. A run costs 1 request in sync or behind in docs only, 2 behind in code, and at most 10 past the grace; plus one per skills commit compared, 2 for one bump and at most 10.
 - **Apart from `processor run`:** a oneshot with `TimeoutStartSec=90`, no `Restart=`, and no retry. No GitHub call starts past 60 s, but each is bounded per read, not in total, so the 90 s is the hard stop. A run killed there sends nothing, which reads as a GitHub-silent run. A GitHub or Status outage costs it its exit code and nothing else. It reads no `.env`, so it never holds the broker credential.
 
-**`missing` on `co-processor-drift` means the check isn't reporting.** The cause is one of: the timer is stopped, live was rolled back past #35 (DEPLOYMENT.md § Rollback), `co-processor` is down, the tailnet path to `status` is gone, the key is wrong or missing, Status refuses, or GitHub stayed silent for two runs in a row. It says nothing about `processor run` (that is `co-processor-live`, § Liveness). To find out which:
+**`missing` on `co-processor-drift` means the check isn't reporting.** The cause is one of: the timer is stopped, live was rolled back past #35 (DEPLOYMENT.md § Rollback), `co-processor` is down, the tailnet path to `status` is gone, the key is wrong or missing, Status refuses, GitHub stayed silent for two runs in a row, or the check can't read `/srv/processor`. It says nothing about `processor run` (that is `co-processor-live`, § Liveness). To find out which:
 
 ```bash
 systemctl list-timers processor-drift.timer
 systemctl status processor-drift.service
-journalctl -u processor-drift -o cat | jq -cR 'fromjson? | select(.message == "drift check") | {timestamp, level, kind, clock, checkin, body}'
+journalctl -u processor-drift -o cat | jq -cR 'fromjson? | select(.message == "drift check") | {timestamp, level, kind, clock, host, checkin, body}'
 ```
 
-Each run logs one `drift check` record: `build`, `main`, `kind`, `body`, `clock`, and `checkin`. `checkin` is one of:
+Each run logs one `drift check` record: `build`, `main`, `kind`, `body`, `clock`, `host`, and `checkin`. `host` is `proved` (no mark), `unproved`, `not read: a deploy holds the lock`, `not read: <error>`, or `""` for the test alert. `checkin` is one of:
 - `202`;
-- `null`: GitHub was silent;
+- `null`: GitHub was silent, or the host couldn't be read;
 - `failed: <Status's answer>`;
 - `not sent: missing <what>`: the monitor id or the key.
 
-The level is INFO for `ok`, WARNING for an alert or a silent GitHub, and ERROR when the check-in failed. Exit 0 means Status took the check-in.
+The level is INFO for `ok`, WARNING for an alert, a silent GitHub or a host that can't be read, and ERROR when the check-in failed. Exit 0 means Status took the check-in.
 
 **Run it now:** `sudo systemctl start processor-drift.service`, then read the journal as above.
 

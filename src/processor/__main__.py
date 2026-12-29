@@ -105,19 +105,22 @@ def _drift(settings: DriftSettings, *, test_alert: bool) -> int:
     """One drift check, one check-in, one ``drift check`` record (#35).
 
     Exit 0 when Status took the check-in, ok or alert; 1 when there was none to
-    send (GitHub silent) or Status did not take it. Never a retry: the next hour is.
+    send (GitHub silent, or the host unreadable) or Status did not take it. Never a
+    retry: the next hour is.
     """
     live = build_id()
     if test_alert:
         verdict = drift.deliberate_alert(live)
     else:
         verdict = drift.assess(live, now=datetime.now(UTC), get=drift.github())
+        verdict = drift.check_host(verdict, settings.deploy_root)
     fields = {
         "build": live,
         "main": verdict.main,
         "kind": verdict.kind,
         "body": verdict.body,
         "clock": verdict.clock,
+        "host": verdict.host,
     }
     return _check_in(
         "drift check",
