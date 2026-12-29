@@ -212,7 +212,9 @@ jobs:
         run: uv run pytest -m integration
 
       # `services:` printed this when the job ended; a step's container doesn't. An
-      # engine that never came up has its log in its own step.
+      # engine that never came up has its log in its own step. Not failure(): it's
+      # false in a cancelled job, which is what one that reaches timeout-minutes
+      # is, and a PR's run that a push supersedes (#278).
       - name: Valkey's log
-        if: ${{ failure() && steps.redis.outcome == 'success' }}
+        if: ${{ !success() && steps.redis.outcome == 'success' }}
         run: docker logs redis

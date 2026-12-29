@@ -311,13 +311,15 @@ def test_the_engine_starts_before_either_suite_whatever_the_trigger(ci: dict) ->
         assert steps.index(engine) < steps.index(_step_running(job, command))
 
 
-def test_a_failed_job_prints_the_engines_log(ci: dict) -> None:
-    """``services:`` printed it when the job ended; a step's container doesn't. Only once
-    the engine came up: ci_service.sh prints the log of one that didn't."""
+def test_a_failed_timed_out_or_cancelled_job_prints_the_engines_log(ci: dict) -> None:
+    """``services:`` printed it when the job ended; a step's container doesn't. Not
+    ``failure()``, which is false in a cancelled job: one that reached
+    ``timeout-minutes``, or a PR's run that a push superseded (#278). Only once the
+    engine came up: ci_service.sh prints the log of one that didn't."""
     job = ci["jobs"]["test"]
     last = _steps(job)[-1]
     assert last["run"] == "docker logs redis"
-    assert last["if"] == "${{ failure() && steps.redis.outcome == 'success' }}"
+    assert last["if"] == "${{ !success() && steps.redis.outcome == 'success' }}"
     assert _engine_step(job)["id"] == "redis"
 
 
