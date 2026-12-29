@@ -397,6 +397,22 @@ class TestWhatRunsAfterwards:
         assert verdict(harness, proved) in journaled(harness)
         assert harness.target("live.unproved") is None
 
+    def test_a_redeploy_proves_a_build_switched_to_and_never_restarted(self, harness):
+        """What an interrupt after the switch leaves, reached by ``--no-restart``."""
+        old = deployed(harness)
+        old_pid = (harness.state / f"{SERVICE}.pid").read_text()
+        new = harness.build(harness.push())
+        assert harness.deploy("--no-restart").returncode == 0
+        assert harness.target("live") == f"releases/{new}"
+        assert harness.target("live.unproved") == f"releases/{old}"
+        assert (harness.state / f"{SERVICE}.pid").read_text() == old_pid
+        harness.reset_log()
+        result = harness.deploy()
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert verdict(harness, new) in journaled(harness)
+        assert (harness.state / f"{SERVICE}.pid").read_text() != old_pid
+        assert harness.target("live.unproved") is None
+
     def test_a_redeploy_says_when_the_service_is_down(self, harness):
         build = deployed(harness)
         (harness.state / f"{SERVICE}.active").write_text("failed\n")
