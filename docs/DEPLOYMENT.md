@@ -83,7 +83,7 @@ Then the host configs under `deploy/` (`HOST_CONFIGS`: tailscaled's drop-in, [NE
 - after it: `interrupted on <build> <stage>: live -> <link>, unverified`, journaled, exit 4. Run `scripts/deploy.sh --verify <build>`, which it names, or deploy the build it should run.
 - while pruning, after the verify: a note, exit 0, nothing journaled. A new timer cut off before its enable stays disabled, and no later deploy enables it: `sudo systemctl enable --now <timer>`.
 
-**`/srv/processor/live.unproved`** (#280) links to the last build proved, or `none`. The deploy makes it before the switch, and removes it once `live` verifies. An interrupt, a SIGKILL, an exit 4 or `--no-restart` leaves it. The next deploy then restarts and proves `processor`, even on the build `live` names. If that fails, it goes back to the build proved last, or, across a changed unit, exits 4 and names it. Never remove it by hand: `--verify <build>` does.
+**`/srv/processor/live.unproved`** (#280) links to the last build proved, or `none`. The deploy makes it before the switch, and removes it once `live` verifies. An interrupt, a SIGKILL, an exit 4 or `--no-restart` leaves it. The next deploy then restarts and proves `processor`, even on the build `live` names. If that fails, it goes back to the build proved last, when that is another one with the same units; otherwise it exits 4. Never remove it by hand: `--verify <build>` does.
 
 A signal to the script alone, not its process group, waits for the step in hand: up to `TimeoutStopSec=240` in a restart.
 
