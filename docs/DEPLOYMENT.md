@@ -53,7 +53,7 @@ scripts/deploy.sh --verify <build>       # restart and prove the build live alre
 journalctl -t processor-deploy -n 20     # "live -> <build> …", "processor runs <build>: …", "live is on <build>"
 ```
 
-**The journal holds the verdict** (`-t processor-deploy`, #93). **The proof is our hook's line,** `processor runs <build>: pid <N> logged starting (child_containment required), then consuming; the smoke run passed`. The core's `live is on <build>` alone proves nothing: a redeploy of the build `live` already names restarts nothing, and says it too. `processor is NOT running <build>` then follows if another build runs, or none (`post_verify`). A `live -> <build>` with no proof after it was never verified: a rollback (`live rolled back after <build> failed` / `… NOT answering`), an interrupt (below), or a SIGKILL, which leaves nothing. Before #273 one line, `live is on <build>: pid <N> …`, held both; before #93 only the switch was journaled.
+**The journal holds the verdict** (`-t processor-deploy`, #93). **The proof is our hook's line,** `processor runs <build>: pid <N> logged starting (child_containment required), then consuming; the smoke run passed`. The core's `live is on <build>` alone proves nothing: a redeploy of a build already proved restarts nothing, and says it too. `processor is NOT running <build>` then follows if another build runs, or none (`post_verify`). A `live -> <build>` with no proof after it was never verified: a rollback (`live rolled back after <build> failed` / `… NOT answering`), an interrupt (below), or a SIGKILL, which leaves nothing.
 
 A merge that changes nothing under `src/`, `deploy/`, `scripts/deploy.sh`, `scripts/deploy_hooks.sh`, `pyproject.toml`, `uv.lock` or `.skills/patching-hosts`, with no skills bump that changes what root's patching units run, needs no deploy. That list is `RUNTIME_*` and `UNIT_FILES` in `src/processor/drift.py`. After a bump, the next drift check says `none that runs`, or starts the clock (MONITORING.md § The drift check).
 
@@ -80,8 +80,10 @@ Then the host configs under `deploy/` (`HOST_CONFIGS`: tailscaled's drop-in, [NE
 
 **Interrupted** (INT, TERM or HUP: Ctrl-C, or an agent's tool call timing out), the deploy says where it stopped once the step in progress ends:
 - before the switch: `nothing switched`, exit 1, nothing journaled;
-- after it: `interrupted on <build> <stage>: live -> <link>, unverified`, journaled, exit 4. **Don't just deploy again:** `scripts/deploy.sh --verify <build>`, or deploy the build it should run.
+- after it: `interrupted on <build> <stage>: live -> <link>, unverified`, journaled, exit 4. Run `scripts/deploy.sh --verify <build>`, which it names, or deploy the build it should run.
 - while pruning, after the verify: a note, exit 0, nothing journaled. A new timer cut off before its enable stays disabled, and no later deploy enables it: `sudo systemctl enable --now <timer>`.
+
+**`/srv/processor/live.unproved`** (#280) links to the last build proved, or `none`. The deploy makes it before the switch, and removes it once `live` verifies. An interrupt, an exit 4 or `--no-restart` leaves it. The next deploy then restarts and proves `processor`, even on the build `live` names. If that fails, it goes back to the build proved last, or, across a changed unit, exits 4 and names it. Never remove it by hand: `--verify <build>` does.
 
 A signal to the script alone, not its process group, waits for the step in hand: up to `TimeoutStopSec=240` in a restart.
 
@@ -114,9 +116,9 @@ A stop mid-reclaim finishes the command in hand and leaves the rest pending. A c
   - A job renamed in `ci.yml` must be renamed in `CI_JOBS`. A build from before the rename then lacks the new name, so rolling back to it needs `--skip-ci`.
 - **Cancelled is not a verdict,** and has nothing to fix. The refusal says `run concluded cancelled`: re-run it from its page (a re-run counts), or deploy a newer commit. It happens two ways:
   - **By hand.** Someone cancelled it from its page. A newer push no longer does: GitHub keeps only one *pending* run per concurrency group, and since #206 `ci.yml`'s group on `main` is the commit's own, so no push run waits behind another's.
-  - **Never scheduled.** A run that times out before any runner picks it up ends `cancelled` with no jobs. That happened on #23's PR, from GitHub capacity.
+  - **Never scheduled.** A run that times out before any runner picks it up ends `cancelled` with no jobs.
 - **Pending: it waits.** Up to 10 minutes, asking every 30 s, holding the deploy lock. CI takes about 3 minutes. A run still going after that is refused with its link: deploy again when it finishes.
-- **No run: deploy the tip of the push.** A merge pushes every commit of the PR, then its merge commit (since #184), and GitHub runs CI only on the newest commit of each push. #33 put 21 commits on `main`, and only `fe19a2b` has a run.
+- **No run: deploy the tip of the push.** A merge pushes every commit of the PR, then its merge commit (since #184), and GitHub runs CI only on the newest commit of each push.
   - `scripts/deploy.sh <an intermediate commit>` is refused at once: deploy the tip of its push, or pass `--skip-ci`.
   - The tip may have been pushed seconds ago, so it waits, as for a pending run. A tip that never gets a run (`[skip ci]`) is refused when the wait ends; pass `--skip-ci` rather than wait.
 - **No token.** The repo is public, so the API answers without one, at 60 requests an hour per address. A deploy costs 2 requests, or up to 22 if it waits the full 10 minutes. The cohort's VMs share the address, and two siblings' deploys were refused in December 2026: `CI_AUTH=token` in the hooks is the way out, if ours is.

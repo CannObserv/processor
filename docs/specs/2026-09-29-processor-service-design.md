@@ -403,6 +403,13 @@ on `co-processor`.
 - Notice to Watcher (CannObserv/watcher#394) and Archiver
   (CannObserv/archiver#741), not coordination: the contract didn't move.
 
+**Amended 2026-12-29 (the deploy core's version 4, processor#280):**
+- `scripts/deploy.sh` is version 4 of the cohort's core. A deploy marks `live`
+  unproved before the switch, and unmarks it once the build verifies. While the
+  mark is there, the next deploy restarts and proves `processor`, even on the
+  build `live` already names. Version 3 restarted nothing there and exited 0.
+- The hooks, the units and the grants don't change.
+
 ---
 
 ## Why a new service
