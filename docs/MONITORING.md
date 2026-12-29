@@ -49,7 +49,7 @@ Each run logs one `drift check` record: `build`, `main`, `kind`, `body`, `clock`
 - `failed: <Status's answer>`;
 - `not sent: missing <what>`: the monitor id or the key.
 
-The level is INFO for `ok`, WARNING for an alert or a silent GitHub, and ERROR when the check-in failed. Exit 0 means Status took the check-in.
+The level is INFO for `ok`, WARNING for an alert, a silent GitHub or a host that can't be read, and ERROR when the check-in failed. Exit 0 means Status took the check-in.
 
 **Run it now:** `sudo systemctl start processor-drift.service`, then read the journal as above.
 
