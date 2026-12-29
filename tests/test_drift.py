@@ -929,10 +929,15 @@ class TestCheckHost:
         assert "scripts/deploy.sh --verify 0123456789ab" in body
         assert VERIFY not in body
 
-    def test_a_missing_live_falls_back_to_the_check_s_own_build(self, root):
+    @pytest.mark.parametrize("marked", [False, True])
+    def test_a_root_with_no_live_is_not_read_as_proved(self, root, marked):
+        """The check runs from ``live``: without one, this is the wrong directory (CR 1)."""
         (root.path / "live").unlink()
-        root.mark()
-        assert VERIFY in check_host(OK, root.path).body
+        if marked:
+            root.mark()
+        verdict = check_host(OK, root.path)
+        assert (verdict.kind, verdict.status) == ("silent", None)
+        assert verdict.host.startswith("not read: FileNotFoundError")
 
     def test_a_host_that_cannot_be_read_is_never_ok(self, tmp_path):
         verdict = check_host(OK, tmp_path / "nowhere")

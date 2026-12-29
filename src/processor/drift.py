@@ -436,7 +436,7 @@ def github(api: str | None = None) -> Get:
 class Mark:
     """``live.unproved``: the last switch of ``live`` was never proved (#280)."""
 
-    #: What ``live`` names now; ``""``, no link.
+    #: What ``live`` names now.
     build: str
     #: The last build proved there, or ``none``. Its release may be pruned.
     proved: str
@@ -451,27 +451,22 @@ def read_mark(root: Path) -> Mark | None:
     read alone, since a deploy that starts then is refused as "another deploy is running".
 
     Raises :class:`BlockingIOError` while a deploy holds the lock, and any other
-    :class:`OSError` when the host cannot be read.
+    :class:`OSError` when the host cannot be read. No ``live`` there is one: this check
+    runs from it, so *root* is the wrong directory.
     """
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        build = os.path.basename(os.readlink(root / "live"))
         mark = root / "live.unproved"
         try:
             since = datetime.fromtimestamp(mark.lstat().st_mtime, UTC)
         except FileNotFoundError:
             return None
-        return Mark(_link_name(root / "live"), _link_name(mark), since)
+        # Read, never followed: it may say none, or name a pruned release.
+        return Mark(build, os.path.basename(os.readlink(mark)), since)
     finally:
         os.close(fd)
-
-
-def _link_name(link: Path) -> str:
-    """The last part of what *link* names, never followed; ``""`` with no link there."""
-    try:
-        return os.path.basename(os.readlink(link))
-    except FileNotFoundError:
-        return ""
 
 
 def check_host(verdict: Verdict, root: Path) -> Verdict:
@@ -492,14 +487,13 @@ def check_host(verdict: Verdict, root: Path) -> Verdict:
         return replace(verdict, kind=kind, body=f"{verdict.body}. The host: {host}", host=host)
     if mark is None:
         return replace(verdict, host="proved")
-    build = mark.build or verdict.live
     found = (
-        f"live {build} is unproved since {_stamp(mark.since)} (last proved: {mark.proved}), "
+        f"live {mark.build} is unproved since {_stamp(mark.since)} (last proved: {mark.proved}), "
         "so processor may be down, or on another build"
     )
     if verdict.kind in ("unstamped", "off_main"):
         return replace(verdict, body=f"{verdict.body}. Also, {found}", host="unproved")
-    remedy = f"scripts/deploy.sh --verify {build} restarts and proves it"
+    remedy = f"scripts/deploy.sh --verify {mark.build} restarts and proves it"
     return replace(
         verdict, kind="unproved", body=f"{found}: {remedy}. {verdict.body}", host="unproved"
     )
