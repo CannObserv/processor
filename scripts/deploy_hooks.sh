@@ -127,7 +127,8 @@ verify() { # <unit> <want>
   # runs: its user, environment, credentials (with their SetCredential= fallbacks:
   # #39 CR 1) and sandboxing, read from <want>'s own unit. systemd-run does not
   # expand %d, so the credentials directory is spelled out. /dev/null: the core calls
-  # this in a loop that reads its units from stdin, which --pipe would hand on.
+  # this in a loop that reads its units from stdin, which --pipe would hand on. From
+  # version 4 the core empties a hook's stdin too.
   smoke() {
     local key value out props=()
     while IFS='=' read -r key value; do
@@ -161,8 +162,9 @@ verify() { # <unit> <want>
 post_verify() { # <target>
   local rc=0
 
-  # The core verifies only what it restarted: a deploy of the build live already names,
-  # or of a unit nobody enabled, restarts nothing and still says "live is on <build>".
+  # The core verifies only what it restarted: a deploy of a build live already names and
+  # an earlier deploy proved (live.unproved is gone), or of a unit nobody enabled,
+  # restarts nothing and still says "live is on <build>".
   service_runs() {
     local VERIFY_SECONDS=0 # one look, no wait: a restarted service has just proved itself
     verify_started_on processor.service "$build" && return 0

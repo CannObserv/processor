@@ -357,7 +357,8 @@ class TestTheSmokeRun:
     def test_it_never_reads_the_cores_unit_list(self, harness):
         """The core calls verify in a loop that reads the units from stdin, which
         ``systemd-run --pipe`` would hand on, and the units after ours would be lost.
-        Ours sorts last today, so the order is reversed here."""
+        Ours sorts last today, so the order is reversed here. From version 4 the core
+        guards it too, so this passes with either guard."""
         harness.stub("sort", '#!/usr/bin/env bash\nexec /usr/bin/sort -r "$@"\n')
         result = harness.deploy()
         assert result.returncode == 0, result.stdout + result.stderr
@@ -376,8 +377,41 @@ class TestTheSmokeRun:
 
 
 class TestWhatRunsAfterwards:
-    """A plain redeploy of the build live already names restarts nothing, and the core
-    still says ``live is on <build>`` and exits 0. ``post_verify`` says what runs."""
+    """A plain redeploy of a build already proved restarts nothing, and the core still
+    says ``live is on <build>`` and exits 0. ``post_verify`` says what runs. A build
+    never proved is marked, and the redeploy proves it (core version 4, #280)."""
+
+    def test_a_redeploy_proves_a_build_the_last_deploy_left_unproved(self, harness):
+        """Core version 3 restarted nothing here, and exited 0."""
+        proved = deployed(harness)
+        harness.push()
+        harness.stub("systemd-run", "#!/usr/bin/env bash\nexit 1\n")
+        assert harness.deploy().returncode == 4
+        assert harness.target("live") == f"releases/{proved}", "switched back, unproved"
+        assert harness.target("live.unproved") == f"releases/{proved}"
+        harness.stub("systemd-run", SYSTEMD_RUN)
+        harness.reset_log()
+        result = harness.deploy(proved)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "restarted processor.service" in result.stderr
+        assert verdict(harness, proved) in journaled(harness)
+        assert harness.target("live.unproved") is None
+
+    def test_a_redeploy_proves_a_build_switched_to_and_never_restarted(self, harness):
+        """What an interrupt after the switch leaves, reached by ``--no-restart``."""
+        old = deployed(harness)
+        old_pid = (harness.state / f"{SERVICE}.pid").read_text()
+        new = harness.build(harness.push())
+        assert harness.deploy("--no-restart").returncode == 0
+        assert harness.target("live") == f"releases/{new}"
+        assert harness.target("live.unproved") == f"releases/{old}"
+        assert (harness.state / f"{SERVICE}.pid").read_text() == old_pid
+        harness.reset_log()
+        result = harness.deploy()
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert verdict(harness, new) in journaled(harness)
+        assert (harness.state / f"{SERVICE}.pid").read_text() != old_pid
+        assert harness.target("live.unproved") is None
 
     def test_a_redeploy_says_when_the_service_is_down(self, harness):
         build = deployed(harness)
@@ -388,7 +422,7 @@ class TestWhatRunsAfterwards:
         assert f"scripts/deploy.sh --verify {build}" in line
 
     def test_a_redeploy_says_when_an_older_build_still_runs(self, harness):
-        """A deploy killed between the switch and the restart, then "deploy again"."""
+        """The build was proved, so nothing marks it, and then an older process runs."""
         old = deployed(harness)
         old_pid = (harness.state / f"{SERVICE}.pid").read_text()
         new = harness.build(harness.push())
