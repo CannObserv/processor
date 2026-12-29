@@ -388,6 +388,7 @@ class TestWhatRunsAfterwards:
         harness.stub("systemd-run", "#!/usr/bin/env bash\nexit 1\n")
         assert harness.deploy().returncode == 4
         assert harness.target("live") == f"releases/{proved}", "switched back, unproved"
+        assert harness.target("live.unproved") == f"releases/{proved}"
         harness.stub("systemd-run", SYSTEMD_RUN)
         harness.reset_log()
         result = harness.deploy(proved)
