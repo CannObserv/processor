@@ -107,22 +107,22 @@ A stop mid-reclaim finishes the command in hand and leaves the rest pending. A c
 
 ### The CI gate
 
-**A deploy needs the commit's CI to have passed** (#34). Before anything is built, `deploy.sh` asks GitHub's Actions API about the commit. It refuses unless `lint`, `test` and any other job in the run all succeeded. The refusal names each job that didn't, with its conclusion, and links the run. A refused deploy changes nothing.
+**A deploy needs the commit's CI to have passed** (#34). Before anything is built, `deploy.sh` asks GitHub's Actions API about the commit. It refuses unless `lint`, `test` and any other job in the run all succeeded. The refusal names each job that didn't, with its conclusion, and links the run.
 
 - **Which run.** The newest `push` run of `ci.yml` on `main` for exactly that commit. A `pull_request` run on the same SHA (a PR's head, on `main` since #184 as a merge commit's parent) doesn't count, nor does a `workflow_dispatch` run. A re-run counts, since GitHub reports a run's latest attempt.
   - That run always runs the full suite. The local-gate attestation skips the suite only on a PR's run ([DEPENDENCIES.md § Local-gate attestation](DEPENDENCIES.md#local-gate-attestation), #147).
 - **The run and every job in it must be `success`.** A `skipped` job leaves the run's own conclusion `success`, so the gate reads the jobs too.
-  - `CI_JOBS` in `deploy_hooks.sh` (`lint test`) is a floor, and `tests/deploy/` holds `ci.yml` to it. Any other job counts without being named there.
+  - `CI_JOBS` in `deploy_hooks.sh` (`lint test`) is a floor, and `tests/deploy/` holds `ci.yml` to it.
   - A job renamed in `ci.yml` must be renamed in `CI_JOBS`. A build from before the rename then lacks the new name, so rolling back to it needs `--skip-ci`.
 - **Cancelled is not a verdict,** and has nothing to fix. The refusal says `run concluded cancelled`: re-run it from its page (a re-run counts), or deploy a newer commit. It happens two ways:
-  - **By hand.** Someone cancelled it from its page. A newer push no longer does: GitHub keeps only one *pending* run per concurrency group, and since #206 `ci.yml`'s group on `main` is the commit's own, so no push run waits behind another's.
+  - **By hand,** from its page. A newer push doesn't: `ci.yml`'s group on `main` is the commit's own (#206).
   - **Never scheduled.** A run that times out before any runner picks it up ends `cancelled` with no jobs.
 - **Pending: it waits.** Up to 10 minutes, asking every 30 s, holding the deploy lock. CI takes about 3 minutes. A run still going after that is refused with its link: deploy again when it finishes.
 - **No run: deploy the tip of the push.** A merge pushes every commit of the PR, then its merge commit (since #184), and GitHub runs CI only on the newest commit of each push.
   - `scripts/deploy.sh <an intermediate commit>` is refused at once: deploy the tip of its push, or pass `--skip-ci`.
   - The tip may have been pushed seconds ago, so it waits, as for a pending run. A tip that never gets a run (`[skip ci]`) is refused when the wait ends; pass `--skip-ci` rather than wait.
-- **No token.** The repo is public, so the API answers without one, at 60 requests an hour per address. A deploy costs 2 requests, or up to 22 if it waits the full 10 minutes. The cohort's VMs share the address, and two siblings' deploys were refused in December 2026: `CI_AUTH=token` in the hooks is the way out, if ours is.
-  - If GitHub refuses or can't be reached (a 403 rate limit, a 5xx, a timeout, an answer that is empty or not a JSON object), the deploy says so, with GitHub's message when there is one, and builds nothing. Wait, or pass `--skip-ci`. It never passes.
+- **No token.** The repo is public, so the API answers without one, at 60 requests an hour per address. A deploy costs 2 requests, or up to 22 if it waits the full 10 minutes. The cohort's VMs share the address: if ours is refused for that, set `CI_AUTH=token` in the hooks.
+  - If GitHub refuses or can't be reached (a 403 rate limit, a 5xx, a timeout, an answer that is empty or not a JSON object), the deploy says so and builds nothing. Wait, or pass `--skip-ci`. It never passes.
   - If the repo goes private, the API answers 404, and the gate needs a read-only token.
 - **Rollbacks are gated too.** One rule: a kept release proves it was built, not that its CI passed. Every deploy so far was the tip of its push, so its run exists, and a rollback to it normally passes. When GitHub is slow or rate-limited mid-incident, `scripts/deploy.sh --skip-ci <old build>`.
 - **The lock audit is not in the gate.** `audit.yml` is its own workflow, so its run never counts, and a finding never blocks a deploy (DEPENDENCIES.md § The lock audit).
