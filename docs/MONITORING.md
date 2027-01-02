@@ -138,7 +138,7 @@ Provisioner's disk GC and headroom sensor (provisioner#61), **VERSION 5** (#158;
 - **Tiers:** the template's, plus `worktrees` for this repo's `.worktrees/`. `docker` stays off, because docker is purged (#143). `npx_spec_files` keeps the SocratiCode pin in the deploy checkout's `.claude/settings.json`.
 - **uv cache:** pruned only (`uv_clean_above_mb = 0`). Releases are built with `UV_LINK_MODE=copy`.
 - **Lines:** alert at 85% Use% (as `df` reports it), clear at 80%. On 2026-10-27, `/` was 76% used with 1.8G under the line, before the first prune (estimated at about 3.5G of idle VS Code builds and caches; the report-only run measures it, #82).
-- **pytest:** `pyproject.toml` keeps one basetemp, and only a failed run's (`tmp_path_retention_*`). A run's basetemp is about 62M.
+- **pytest:** `pyproject.toml` keeps the newest run's basetemp, passed or failed (`tmp_path_retention_count = 1`), until a later run ends. Never add `tmp_path_retention_policy = "failed"`: it can fail a green run that ends at the same moment as another (#290). A full run's basetemp is 924M (2027-01-02), 899M of it `tests/deploy/test_deploy_hooks.py`'s; the config's ~62M predates those tests. Each tree adds about 5 points of Use%. From the highest reading of the 14 days before, 67%, the kept tree and two suites at once reach 82%, and a third suite would alert.
 
 **Install or change the config** from the deploy checkout's root, after `git pull --ff-only`. Each install is a sudo step, approved:
 

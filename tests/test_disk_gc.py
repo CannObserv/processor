@@ -120,10 +120,12 @@ def test_conf_checks_in_to_status() -> None:
 # --- the repo-side knob ---
 
 
-def test_pytest_keeps_only_a_failed_runs_basetemp() -> None:
+def test_pytest_keeps_one_basetemp_whatever_its_result() -> None:
+    """With the policy ``"failed"``, a passing run deletes its own tree and leaves
+    ``pytest-current`` dead; of two runs ending at once, one can then exit 1 (#290)."""
     opts = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["pytest"]["ini_options"]
     assert opts["tmp_path_retention_count"] == 1
-    assert opts["tmp_path_retention_policy"] == "failed"
+    assert "tmp_path_retention_policy" not in opts
 
 
 # --- on the node ---
